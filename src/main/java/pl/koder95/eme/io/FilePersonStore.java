@@ -17,6 +17,7 @@ import pl.koder95.eme.domain.person.UniquePerson;
 import pl.koder95.eme.model.RepositoryException;
 import pl.koder95.eme.xml.XMLLoader;
 
+import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.parsers.ParserConfigurationException;
 import javax.xml.transform.OutputKeys;
@@ -128,7 +129,9 @@ public class FilePersonStore {
     public void save(PersonRegistry registry) throws IOException {
         Document doc;
         try {
-            doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().newDocument();
+            DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+            factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+            doc = factory.newDocumentBuilder().newDocument();
         } catch (ParserConfigurationException e) {
             throw new IOException("Failed to create XML document", e);
         }

@@ -94,7 +94,7 @@ public class PersonMatchAnalyzer {
     }
 
     private void assignToSinglePerson(List<ExtractedPerson> group, PersonRegistry registry) {
-        ExtractedPerson first = group.get(0);
+        ExtractedPerson first = group.getFirst();
         UniquePerson person = registry.register(new UniquePerson(first.surname(), first.name()));
         for (ExtractedPerson extraction : group) {
             registry.addAppearance(person.uuid(), extraction.appearance());

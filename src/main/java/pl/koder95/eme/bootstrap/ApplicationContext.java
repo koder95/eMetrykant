@@ -22,6 +22,8 @@ import pl.koder95.eme.fx.DataManagementViewFactory;
 import pl.koder95.eme.fx.FxDialogs;
 import pl.koder95.eme.io.IndexRepositories;
 
+import java.util.logging.Level;
+
 /**
  * Prosty kontener IoC aplikacji.
  *
@@ -114,7 +116,7 @@ public class ApplicationContext {
         try {
             personIdentityService.rebuild();
         } catch (RuntimeException ex) {
-            log.log(java.util.logging.Level.WARNING, "Nie udało się przebudować rejestru osób", ex);
+            log.log(Level.WARNING, "Nie udało się przebudować rejestru osób", ex);
         }
         initialized = true;
     }
