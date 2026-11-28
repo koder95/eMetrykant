@@ -39,6 +39,7 @@ public abstract class InMemoryElementRepository implements ElementRepository {
         }
         if (index.id().equals(id)) {
             set(index);
+            return;
         }
         throw new RepositoryException(
                 "Cannot create an index with id: " + id,
