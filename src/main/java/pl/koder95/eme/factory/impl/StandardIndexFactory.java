@@ -16,7 +16,7 @@ public class StandardIndexFactory extends BasicIndexFactory {
     public StandardIndexFactory(BiPredicate<Set<String>, BookType> bookTypePattern) {
         super(fieldNames -> Arrays.stream(BookType.values())
                         .filter(bookType -> bookTypePattern.test(fieldNames, bookType))
-                        .findFirst().orElseThrow(),
+                        .findFirst().orElse(null),
                 Map.of(
                         BookType.LIBER_BAPTISMORUM, new Book(BookType.LIBER_BAPTISMORUM.getBookName()),
                         BookType.LIBER_CONFIRMATORUM, new Book(BookType.LIBER_CONFIRMATORUM.getBookName()),
