@@ -14,8 +14,8 @@ import java.util.function.BiPredicate;
 public class StandardIndexFactory extends BasicIndexFactory {
 
     public StandardIndexFactory(BiPredicate<Set<String>, BookType> bookTypePattern) {
-        super(strings -> Arrays.stream(BookType.values())
-                        .filter(bookType -> bookTypePattern.test(strings, bookType))
+        super(fieldNames -> Arrays.stream(BookType.values())
+                        .filter(bookType -> bookTypePattern.test(fieldNames, bookType))
                         .findFirst().orElseThrow(),
                 Map.of(
                         BookType.LIBER_BAPTISMORUM, new Book(BookType.LIBER_BAPTISMORUM.getBookName()),
@@ -31,7 +31,7 @@ public class StandardIndexFactory extends BasicIndexFactory {
             case LIBER_CONFIRMATORUM -> strings.contains("confirmation-name");
             case LIBER_DEFUNCTORUM -> strings.contains("death-date-time");
             case LIBER_MATRIMONIORUM -> strings.contains("husband-surname");
-            case LIBER_BAPTISMORUM -> strings.contains("surname");
+            case LIBER_BAPTISMORUM -> strings.contains("baptism-date");
         });
     }
 }
