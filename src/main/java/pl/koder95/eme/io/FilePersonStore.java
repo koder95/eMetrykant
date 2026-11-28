@@ -14,6 +14,7 @@ import pl.koder95.eme.domain.person.PersonAppearance;
 import pl.koder95.eme.domain.person.PersonRegistry;
 import pl.koder95.eme.domain.person.Role;
 import pl.koder95.eme.domain.person.UniquePerson;
+import pl.koder95.eme.model.RepositoryException;
 import pl.koder95.eme.xml.XMLLoader;
 
 import javax.xml.parsers.DocumentBuilderFactory;
