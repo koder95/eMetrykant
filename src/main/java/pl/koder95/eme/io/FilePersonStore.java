@@ -68,8 +68,7 @@ public class FilePersonStore {
         }
         Element root = doc.getDocumentElement();
         if (root == null || !root.getNodeName().equalsIgnoreCase("people")) {
-            log.warning(() -> "Brak elementu głównego <people> w pliku: " + xmlPath);
-            return;
+            throw new IOException("Failed to load people: " + xmlPath, new IOException("Expected <people> element"));
         }
         NodeList personNodes = root.getElementsByTagName("person");
         for (int i = 0; i < personNodes.getLength(); i++) {

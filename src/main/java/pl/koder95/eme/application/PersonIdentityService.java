@@ -52,7 +52,7 @@ public class PersonIdentityService {
         try {
             store.load(registry);
         } catch (IOException ex) {
-            log.log(Level.WARNING, "Nie udało się wczytać rejestru osób", ex);
+            throw new RuntimeException("Nie udało się wczytać rejestru osób", ex);
         }
         List<ExtractedPerson> extractions = new ArrayList<>();
         for (BookType type : BookType.values()) {
