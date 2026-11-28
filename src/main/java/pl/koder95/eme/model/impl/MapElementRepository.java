@@ -1,32 +1,20 @@
 package pl.koder95.eme.model.impl;
 
-import lombok.Getter;
 import pl.koder95.eme.model.ElementIndex;
 import pl.koder95.eme.model.ElementRepository;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Function;
 
 /**
  * In-memory implementacja {@link ElementRepository} używająca mapy do przechowywania danych.
  */
 public class MapElementRepository extends InMemoryElementRepository {
 
-    private static final Function<String, ElementIndex> DEFAULT_INDEX_FACTORY =
-            id -> new ElementIndex(id, new ArrayList<>());
-
     private final Map<String, ElementIndex> indexMap;
-    @Getter
-    private Function<String, ElementIndex> indexFactory = DEFAULT_INDEX_FACTORY;
 
     public MapElementRepository(Map<String, ElementIndex> indexMap) {
         this.indexMap = indexMap;
-    }
-
-    public void setIndexFactory(Function<String, ElementIndex> indexFactory) {
-        this.indexFactory = indexFactory == null ? DEFAULT_INDEX_FACTORY : indexFactory;
     }
 
     @Override
