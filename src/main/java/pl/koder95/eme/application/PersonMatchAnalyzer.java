@@ -5,6 +5,7 @@ import lombok.extern.java.Log;
 import pl.koder95.eme.core.spi.IndexRepository;
 import pl.koder95.eme.domain.index.Index;
 import pl.koder95.eme.domain.person.PersonAppearance;
+import pl.koder95.eme.domain.person.PersonAppearanceExtractor;
 import pl.koder95.eme.domain.person.PersonAppearanceExtractor.ExtractedPerson;
 import pl.koder95.eme.domain.person.PersonRegistry;
 import pl.koder95.eme.domain.person.Role;
@@ -25,8 +26,9 @@ import java.util.UUID;
  * danych personalnych mogą dotyczyć jednej fizycznej osoby.
  *
  * <p>Polityka konserwatywna: automatycznie jednej osobie przypisywana jest
- * grupa wystąpień tylko wtedy, gdy nie narusza to unikalności ról (najwyżej
- * jeden chrzest, jedno bierzmowanie, jeden zgon). W pozostałych przypadkach
+ * grupa nowych wystąpień tylko wtedy, gdy nie ma osoby o tych samych
+ * danych i nie narusza to unikalności ról (najwyżej jeden chrzest, jedno
+ * bierzmowanie, jeden zgon). W pozostałych przypadkach
  * każde wystąpienie staje się osobną osobą, a analizator produkuje
  * {@link MatchSuggestion sugestie scalenia} do ręcznej decyzji.</p>
  */
@@ -69,13 +71,24 @@ public class PersonMatchAnalyzer {
             groups.computeIfAbsent(extraction.personalDataKey(), ignored -> new ArrayList<>()).add(extraction);
         }
 
+        Map<String, List<UUID>> existingByKey = new LinkedHashMap<>();
+        for (UniquePerson person : registry.getPeople()) {
+            String key = PersonAppearanceExtractor.personalDataKey(person.surname(), person.name());
+            if (groups.containsKey(key) && !registry.getAppearances(person.uuid()).isEmpty()) {
+                existingByKey.computeIfAbsent(key, ignored -> new ArrayList<>()).add(person.uuid());
+            }
+        }
+
         List<MatchSuggestion> suggestions = new ArrayList<>();
-        for (List<ExtractedPerson> group : groups.values()) {
-            if (canBeSinglePerson(group)) {
+        for (var entry : groups.entrySet()) {
+            List<ExtractedPerson> group = entry.getValue();
+            List<UUID> existing = existingByKey.getOrDefault(entry.getKey(), List.of());
+            if (existing.isEmpty() && canBeSinglePerson(group)) {
                 assignToSinglePerson(group, registry);
             } else {
-                List<UUID> created = assignEachSeparately(group, registry);
-                suggestions.addAll(suggestMerges(created, registry));
+                List<UUID> candidates = new ArrayList<>(existing);
+                candidates.addAll(assignEachSeparately(group, registry));
+                suggestions.addAll(suggestMerges(candidates, existing.size(), registry));
             }
         }
         return suggestions;
@@ -111,10 +124,10 @@ public class PersonMatchAnalyzer {
         return created;
     }
 
-    private List<MatchSuggestion> suggestMerges(List<UUID> persons, PersonRegistry registry) {
+    private List<MatchSuggestion> suggestMerges(List<UUID> persons, int firstNew, PersonRegistry registry) {
         List<MatchSuggestion> suggestions = new ArrayList<>();
         for (int i = 0; i < persons.size(); i++) {
-            for (int j = i + 1; j < persons.size(); j++) {
+            for (int j = Math.max(i + 1, firstNew); j < persons.size(); j++) {
                 UUID a = persons.get(i);
                 UUID b = persons.get(j);
                 if (!unionKeepsRolesUnique(a, b, registry)) {

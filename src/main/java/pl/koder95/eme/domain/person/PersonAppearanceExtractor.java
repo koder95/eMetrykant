@@ -27,8 +27,13 @@ public class PersonAppearanceExtractor {
          * @return klucz grupowania po znormalizowanych danych personalnych
          */
         public String personalDataKey() {
-            return (normalize(surname) + "|" + normalize(name)).toLowerCase(Locale.ROOT);
+            return PersonAppearanceExtractor.personalDataKey(surname, name);
         }
+    }
+
+    /** @return wspólny klucz grupowania dla danych z indeksu i rejestru */
+    public static String personalDataKey(String surname, String name) {
+        return (normalize(surname) + "|" + normalize(name)).toLowerCase(Locale.ROOT);
     }
 
     /**

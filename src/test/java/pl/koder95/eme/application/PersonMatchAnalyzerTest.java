@@ -1,6 +1,7 @@
 package pl.koder95.eme.application;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import pl.koder95.eme.application.PersonMatchAnalyzer.MatchSuggestion;
 import pl.koder95.eme.core.spi.IndexRepository;
 import pl.koder95.eme.domain.index.Book;
@@ -12,11 +13,15 @@ import pl.koder95.eme.domain.person.PersonAppearanceExtractor;
 import pl.koder95.eme.domain.person.PersonAppearanceExtractor.ExtractedPerson;
 import pl.koder95.eme.domain.person.PersonRegistry;
 import pl.koder95.eme.domain.person.Role;
+import pl.koder95.eme.io.FilePersonStore;
 
+import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -150,5 +155,32 @@ class PersonMatchAnalyzerTest {
         analyzer.assign(extractAll(repository), registry);
 
         assertEquals(peopleAfterFirstRun, registry.getPeople().size(), "second run must be a no-op");
+    }
+
+    @Test
+    void newAppearancesSuggestOnlyRoleCompatibleMergesAfterReload(@TempDir Path directory) throws IOException {
+        Index baptism = index(BookType.LIBER_BAPTISMORUM, Map.of("an", "1/1900", "surname", "Nowak", "name", "Jan"));
+        StubRepository originalRepository = StubRepository.of(baptism);
+        PersonRegistry original = new PersonRegistry();
+        new PersonMatchAnalyzer(originalRepository).assign(extractAll(originalRepository), original);
+        var originalAppearance = EXTRACTOR.extract(baptism).getFirst().appearance();
+        var originalOwner = original.findOwner(originalAppearance).orElseThrow();
+        FilePersonStore store = new FilePersonStore(directory.resolve("people.xml"));
+        store.save(original);
+
+        PersonRegistry reloaded = new PersonRegistry();
+        store.load(reloaded);
+        Index death = index(BookType.LIBER_DEFUNCTORUM, Map.of("an", "5/1960", "surname", "NOWAK", "name", "jan"));
+        Index anotherBaptism = index(BookType.LIBER_BAPTISMORUM,
+                Map.of("an", "2/1902", "surname", "Nowak", "name", "Jan"));
+        StubRepository updated = StubRepository.of(baptism, death, anotherBaptism);
+        List<MatchSuggestion> suggestions = new PersonMatchAnalyzer(updated).assign(extractAll(updated), reloaded);
+
+        var deathOwner = reloaded.findOwner(EXTRACTOR.extract(death).getFirst().appearance()).orElseThrow();
+        var baptismOwner = reloaded.findOwner(EXTRACTOR.extract(anotherBaptism).getFirst().appearance()).orElseThrow();
+        assertEquals(Set.of(originalAppearance), reloaded.getAppearances(originalOwner));
+        assertEquals(3, reloaded.getPeople().size());
+        assertEquals(Set.of(Set.of(originalOwner, deathOwner), Set.of(baptismOwner, deathOwner)),
+                Set.copyOf(suggestions.stream().map(s -> Set.of(s.first(), s.second())).toList()));
     }
 }
