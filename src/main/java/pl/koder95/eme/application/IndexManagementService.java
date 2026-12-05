@@ -29,10 +29,12 @@ public class IndexManagementService {
     private static final String ACT_NUMBER = "an";
 
     private final MutableIndexRepository indexRepository;
+    private final IndexChangeNotifier notifier;
     private boolean unsavedChanges;
 
-    public IndexManagementService(MutableIndexRepository indexRepository) {
+    public IndexManagementService(MutableIndexRepository indexRepository, IndexChangeNotifier notifier) {
         this.indexRepository = Objects.requireNonNull(indexRepository, "indexRepository must not be null");
+        this.notifier = Objects.requireNonNull(notifier, "notifier must not be null");
     }
 
     public List<Index> getIndices(BookType type) {
@@ -89,11 +91,13 @@ public class IndexManagementService {
     }
 
     /**
-     * Utrwala wszystkie zmiany wprowadzone od ostatniego zapisu.
+     * Utrwala wszystkie zmiany wprowadzone od ostatniego zapisu i powiadamia słuchaczy zmian
+     * (np. rejestr osób przebudowuje się według zapisanych indeksów).
      */
     public void save() {
         indexRepository.saveAll();
         unsavedChanges = false;
+        notifier.notifyListeners();
     }
 
     /**

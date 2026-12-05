@@ -27,6 +27,7 @@ import pl.koder95.eme.domain.index.Index;
 
 import java.net.URL;
 import java.util.EnumMap;
+import java.util.Locale;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -272,7 +273,7 @@ public class DataManagementView implements Initializable {
     }
 
     private void applyFilter(String text) {
-        String needle = text == null ? "" : text.trim().toLowerCase();
+        String needle = text == null ? "" : text.trim().toLowerCase(Locale.ROOT);
         for (BookTab bookTab : tabs.values()) {
             bookTab.filtered().setPredicate(matches(bookTab.type(), needle));
         }
@@ -289,7 +290,7 @@ public class DataManagementView implements Initializable {
         }
         String normalized = needle.replace(' ', IndexManagementService.NAME_SEPARATOR);
         return record -> type.getFieldSchema().stream()
-                .map(field -> record.getData(field).toLowerCase())
+                .map(field -> record.getData(field).toLowerCase(Locale.ROOT))
                 .anyMatch(value -> value.contains(needle) || value.contains(normalized));
     }
 

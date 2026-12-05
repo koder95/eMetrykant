@@ -1,5 +1,6 @@
 package pl.koder95.eme.fx;
 
+import java.util.Locale;
 import java.util.MissingResourceException;
 import java.util.ResourceBundle;
 
@@ -20,7 +21,7 @@ final class FieldLabels {
      */
     static String get(ResourceBundle bundle, String field) {
         try {
-            return bundle.getString("FX_FIELD_" + field.toUpperCase().replace('-', '_'));
+            return bundle.getString("FX_FIELD_" + field.toUpperCase(Locale.ROOT).replace('-', '_'));
         } catch (MissingResourceException ex) {
             return field;
         }
