@@ -10,19 +10,29 @@ import pl.koder95.eme.domain.person.PersonAppearanceExtractor.ExtractedPerson;
 import pl.koder95.eme.domain.person.PersonRegistry;
 import pl.koder95.eme.domain.person.UniquePerson;
 import pl.koder95.eme.io.FilePersonStore;
+import pl.koder95.eme.model.RepositoryException;
 
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.logging.Level;
 
 /**
- * Serwis aplikacyjny tożsamości osób: buduje rejestr osób z indeksów,
- * utrwala decyzje w {@code people.xml} i udostępnia operacje scalania/podziału.
+ * Serwis aplikacyjny tożsamości osób.
+ *
+ * <p>Źródłem prawdy są indeksy; rejestr osób ({@code people.xml}) jest ich pochodną
+ * uzupełnioną o ręczne decyzje (scalenia, podziały, odrzucenia sugestii).
+ * {@link #rebuild()} wczytuje rejestr, przenosi na niego zmiany indeksów
+ * ({@link PersonRegistrySynchronizer}), przypisuje nowe wystąpienia ({@link PersonMatchAnalyzer})
+ * i przelicza sugestie ({@link MatchSuggestionFinder}).</p>
+ *
+ * <p>Ręczne decyzje są wykonywane na kopii rejestru, która zastępuje rejestr dopiero po udanym
+ * zapisie {@code people.xml}. Gdy zapis się nie uda, rejestr zostaje bez zmian, a metoda rzuca
+ * {@link RepositoryException}, więc decyzję można bezpiecznie ponowić.</p>
  */
 @Log
 public class PersonIdentityService {
@@ -31,65 +41,91 @@ public class PersonIdentityService {
     private final PersonRegistry registry;
     private final FilePersonStore store;
     private final PersonAppearanceExtractor extractor;
+    private final PersonRegistrySynchronizer synchronizer;
     private final PersonMatchAnalyzer analyzer;
+    private final MatchSuggestionFinder suggestionFinder;
     private final PersonMerger merger;
-    private final List<MatchSuggestion> suggestions = new ArrayList<>();
+    private List<ExtractedPerson> extractions = List.of();
+    private List<MatchSuggestion> suggestions = List.of();
 
     public PersonIdentityService(@NonNull IndexRepository indexRepository,
                                  @NonNull PersonRegistry registry,
                                  @NonNull FilePersonStore store,
                                  @NonNull PersonAppearanceExtractor extractor,
+                                 @NonNull PersonRegistrySynchronizer synchronizer,
                                  @NonNull PersonMatchAnalyzer analyzer,
+                                 @NonNull MatchSuggestionFinder suggestionFinder,
                                  @NonNull PersonMerger merger) {
         this.indexRepository = indexRepository;
         this.registry = registry;
         this.store = store;
         this.extractor = extractor;
+        this.synchronizer = synchronizer;
         this.analyzer = analyzer;
+        this.suggestionFinder = suggestionFinder;
         this.merger = merger;
     }
 
     /**
-     * Przebudowuje rejestr osób: wczytuje utrwalone tożsamości, przypisuje
-     * nowe wystąpienia z indeksów i odświeża sugestie scalenia.
+     * Przebudowuje rejestr osób według aktualnych indeksów: wczytuje {@code people.xml},
+     * odpina wystąpienia niezgodne z indeksami, przypisuje nowe i odświeża sugestie scalenia.
+     * Wywoływana przy starcie oraz po każdym zapisie lub ponownym wczytaniu indeksów.
      */
     public synchronized void rebuild() {
+        PersonRegistry working = new PersonRegistry();
         try {
-            store.load(registry);
+            store.load(working);
         } catch (IOException ex) {
             throw new RuntimeException("Nie udało się wczytać rejestru osób", ex);
         }
-        List<ExtractedPerson> extractions = new ArrayList<>();
+        synchronizer.synchronize(working);
+        List<ExtractedPerson> extracted = new ArrayList<>();
         for (BookType type : BookType.values()) {
-            indexRepository.getIndices(type).forEach(index -> extractions.addAll(extractor.extract(index)));
+            indexRepository.getIndices(type).forEach(index -> extracted.addAll(extractor.extract(index)));
         }
-        suggestions.clear();
-        suggestions.addAll(analyzer.assign(extractions, registry));
-        save();
+        analyzer.assign(extracted, working);
+        registry.replaceWith(working);
+        extractions = List.copyOf(extracted);
+        refreshSuggestions();
+        try {
+            store.save(registry);
+        } catch (IOException ex) {
+            // rejestr da się odtworzyć z indeksów i people.xml przy kolejnej przebudowie
+            log.log(Level.SEVERE, "Nie udało się zapisać rejestru osób", ex);
+        }
     }
 
     /**
      * Scala dwie osoby (decyzja ręczna) i utrwala wynik.
      *
      * @return osoba docelowa
-     * @throws RepositoryException gdy scalenie narusza reguły integralności zdarzeń albo spójność rejestru
+     * @throws RepositoryException gdy scalenie narusza reguły integralności zdarzeń albo spójność rejestru,
+     *                             albo gdy nie udało się zapisać decyzji (rejestr pozostaje wtedy bez zmian)
      */
     public synchronized UniquePerson merge(UUID targetId, UUID sourceId) {
-        UniquePerson merged = merger.merge(targetId, sourceId, registry);
-        suggestions.removeIf(s -> involves(s, sourceId));
-        save();
-        return merged;
+        return commit(working -> merger.merge(targetId, sourceId, working));
     }
 
     /**
      * Wydziela wskazane wystąpienia do nowej osoby (decyzja ręczna) i utrwala wynik.
      *
      * @return nowo utworzona osoba
+     * @throws RepositoryException gdy podział jest niepoprawny albo nie udało się zapisać decyzji
      */
     public synchronized UniquePerson split(UUID personId, Set<PersonAppearance> extracted) {
-        UniquePerson created = registry.split(personId, extracted);
-        save();
-        return created;
+        return commit(working -> working.split(personId, extracted));
+    }
+
+    /**
+     * Zapisuje decyzję, że dwie osoby są różnymi osobami; ta para nie wróci w sugestiach.
+     *
+     * @throws RepositoryException gdy osoba jest nieznana albo nie udało się zapisać decyzji
+     */
+    public synchronized void rejectSuggestion(UUID first, UUID second) {
+        commit(working -> {
+            working.rejectMatch(first, second);
+            return null;
+        });
     }
 
     public synchronized Collection<UniquePerson> getPeople() {
@@ -101,18 +137,23 @@ public class PersonIdentityService {
     }
 
     public synchronized List<MatchSuggestion> getSuggestions() {
-        return Collections.unmodifiableList(new ArrayList<>(suggestions));
+        return suggestions;
     }
 
-    private void save() {
+    private <T> T commit(Function<PersonRegistry, T> decision) {
+        PersonRegistry working = registry.copy();
+        T result = decision.apply(working);
         try {
-            store.save(registry);
+            store.save(working);
         } catch (IOException ex) {
-            log.log(Level.SEVERE, "Nie udało się zapisać rejestru osób", ex);
+            throw new RepositoryException("Nie zapisano decyzji w rejestrze osób — rejestr pozostał bez zmian", ex);
         }
+        registry.replaceWith(working);
+        refreshSuggestions();
+        return result;
     }
 
-    private static boolean involves(MatchSuggestion suggestion, UUID personId) {
-        return suggestion.first().equals(personId) || suggestion.second().equals(personId);
+    private void refreshSuggestions() {
+        suggestions = List.copyOf(suggestionFinder.find(registry, extractions));
     }
 }

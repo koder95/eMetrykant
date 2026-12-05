@@ -6,6 +6,7 @@ import javafx.fxml.FXML;
 import javafx.fxml.Initializable;
 import javafx.scene.Scene;
 import javafx.scene.control.Dialog;
+import javafx.scene.control.TextFormatter;
 import javafx.scene.control.Label;
 import javafx.scene.control.TextField;
 import javafx.scene.layout.BorderPane;
@@ -23,6 +24,7 @@ import pl.koder95.eme.core.spi.PersonalDataModel;
 import java.io.IOException;
 import java.net.URL;
 import java.util.ResourceBundle;
+import java.util.Locale;
 import java.util.logging.Level;
 
 
@@ -94,14 +96,11 @@ public class PersonalDataView implements Initializable {
         searching.setOnAction(event -> setPersonalDataModel(
                 personalDataQueryService.getPersonalDataConverter().fromString(searching.getText())
         ));
-        searching.textProperty().addListener(
-                (observable, oldValue, newValue) -> {
-                    String uppercased = newValue.toUpperCase();
-                    if (!newValue.equals(uppercased)) {
-                        searching.setText(uppercased);
-                    }
-                }
-        );
+        // TextFormatter zmienia tylko wprowadzany fragment, więc historia cofania (Ctrl+Z) zostaje zachowana
+        searching.setTextFormatter(new TextFormatter<String>(change -> {
+            change.setText(change.getText().toUpperCase(Locale.ROOT));
+            return change;
+        }));
     }
 
     private void setPersonalDataModel(PersonalDataModel model) {

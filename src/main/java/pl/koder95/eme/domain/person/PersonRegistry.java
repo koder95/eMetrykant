@@ -32,6 +32,7 @@ public class PersonRegistry {
     private final Map<UUID, UniquePerson> people = new LinkedHashMap<>();
     private final Map<UUID, Set<PersonAppearance>> appearances = new LinkedHashMap<>();
     private final Map<PersonAppearance, UUID> owners = new HashMap<>();
+    private final Set<Set<UUID>> rejectedMatches = new LinkedHashSet<>();
 
     /**
      * Rejestruje osobę bez wystąpień.
@@ -103,7 +104,118 @@ public class PersonRegistry {
         targetApps.addAll(sourceApps);
         appearances.remove(sourceId);
         people.remove(sourceId);
+        transferRejections(sourceId, targetId);
         return target;
+    }
+
+    /**
+     * Zapisuje ręczną decyzję, że dwie osoby nie są tą samą osobą.
+     */
+    public void rejectMatch(UUID first, UUID second) {
+        require(first);
+        require(second);
+        if (first.equals(second)) {
+            throw new RepositoryException("Cannot reject a match of a person with itself: " + first);
+        }
+        rejectedMatches.add(Set.of(first, second));
+    }
+
+    /**
+     * @return {@code true}, gdy dla tej pary zapisano decyzję „to różne osoby”
+     */
+    public boolean isRejected(UUID first, UUID second) {
+        return !first.equals(second) && rejectedMatches.contains(Set.of(first, second));
+    }
+
+    /**
+     * @return pary osób odrzucone ręcznie (każda para to zbiór dwóch identyfikatorów)
+     */
+    public Collection<Set<UUID>> getRejectedMatches() {
+        return List.copyOf(rejectedMatches);
+    }
+
+    /**
+     * Odpina wystąpienie od osoby, do której należy (np. gdy akt zniknął z indeksów).
+     *
+     * @return dotychczasowy właściciel albo {@link Optional#empty()}, gdy wystąpienie było wolne
+     */
+    public Optional<UUID> detach(PersonAppearance appearance) {
+        UUID owner = owners.remove(appearance);
+        if (owner != null) {
+            appearances.get(owner).remove(appearance);
+        }
+        return Optional.ofNullable(owner);
+    }
+
+    /**
+     * Zmienia dane personalne osoby, zachowując jej identyfikator i wystąpienia.
+     *
+     * @return osoba po zmianie
+     * @throws RepositoryException gdy nowe dane są niekompletne
+     */
+    public UniquePerson rename(UUID personId, String surname, String name) {
+        require(personId);
+        UniquePerson renamed = new UniquePerson(personId, surname, name);
+        if (UniquePerson.UNKNOWN.equals(renamed)) {
+            throw new RepositoryException("Cannot rename person " + personId + " to incomplete data");
+        }
+        people.put(personId, renamed);
+        return renamed;
+    }
+
+    /**
+     * Usuwa osobę bez wystąpień razem z odrzuceniami, w których występuje.
+     *
+     * @throws RepositoryException gdy osoba ma jeszcze wystąpienia
+     */
+    public void remove(UUID personId) {
+        require(personId);
+        if (!appearances.get(personId).isEmpty()) {
+            throw new RepositoryException("Cannot remove person " + personId + " with appearances");
+        }
+        people.remove(personId);
+        appearances.remove(personId);
+        rejectedMatches.removeIf(pair -> pair.contains(personId));
+    }
+
+    /**
+     * @return niezależna kopia rejestru (zmiany kopii nie wpływają na oryginał)
+     */
+    public PersonRegistry copy() {
+        PersonRegistry copy = new PersonRegistry();
+        copy.copyFrom(this);
+        return copy;
+    }
+
+    /**
+     * Zastępuje stan rejestru stanem {@code other} (np. kopii po udanym zapisie).
+     */
+    public void replaceWith(PersonRegistry other) {
+        if (other != this) {
+            copyFrom(other);
+        }
+    }
+
+    private void copyFrom(PersonRegistry other) {
+        people.clear();
+        appearances.clear();
+        owners.clear();
+        rejectedMatches.clear();
+        people.putAll(other.people);
+        other.appearances.forEach((id, apps) -> appearances.put(id, new LinkedHashSet<>(apps)));
+        owners.putAll(other.owners);
+        rejectedMatches.addAll(other.rejectedMatches);
+    }
+
+    private void transferRejections(UUID sourceId, UUID targetId) {
+        List<Set<UUID>> moved = rejectedMatches.stream().filter(pair -> pair.contains(sourceId)).toList();
+        rejectedMatches.removeAll(moved);
+        for (Set<UUID> pair : moved) {
+            UUID other = pair.stream().filter(id -> !id.equals(sourceId)).findFirst().orElseThrow();
+            if (!other.equals(targetId)) {
+                rejectedMatches.add(Set.of(other, targetId));
+            }
+        }
     }
 
     /**

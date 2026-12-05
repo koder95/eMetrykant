@@ -87,4 +87,49 @@ class PersonRegistryTest {
         assertThrows(RepositoryException.class,
                 () -> registry.split(created.uuid(), Set.of(decease)), "cannot extract all appearances");
     }
+
+    @Test
+    void copyIsIndependentAndReplaceWithRestoresState() {
+        PersonRegistry registry = new PersonRegistry();
+        UniquePerson a = registry.register(new UniquePerson("Nowak", "Jan"));
+        registry.addAppearance(a.uuid(), appearance(BookType.LIBER_BAPTISMORUM, 1900, 1, Role.BAPTIZED));
+
+        PersonRegistry copy = registry.copy();
+        copy.addAppearance(a.uuid(), appearance(BookType.LIBER_DEFUNCTORUM, 1960, 5, Role.DECEASED));
+        copy.register(new UniquePerson("Lis", "Ewa"));
+
+        assertEquals(1, registry.getAppearances(a.uuid()).size());
+        assertEquals(1, registry.getPeople().size());
+        registry.replaceWith(copy);
+        assertEquals(2, registry.getAppearances(a.uuid()).size());
+        assertEquals(2, registry.getPeople().size());
+    }
+
+    @Test
+    void rejectionsFollowMergeAndDisappearWithPerson() {
+        PersonRegistry registry = new PersonRegistry();
+        UniquePerson a = registry.register(new UniquePerson("Nowak", "Jan"));
+        UniquePerson b = registry.register(new UniquePerson("Nowak", "Jan"));
+        UniquePerson c = registry.register(new UniquePerson("Nowak", "Jan"));
+        registry.rejectMatch(b.uuid(), c.uuid());
+
+        registry.merge(a.uuid(), b.uuid());
+        assertTrue(registry.isRejected(a.uuid(), c.uuid()), "odrzucenie przechodzi na osobę docelową");
+
+        registry.remove(c.uuid());
+        assertTrue(registry.getRejectedMatches().isEmpty());
+    }
+
+    @Test
+    void detachAndRenameKeepIdentity() {
+        PersonRegistry registry = new PersonRegistry();
+        UniquePerson a = registry.register(new UniquePerson("Nowak", "Jan"));
+        PersonAppearance death = appearance(BookType.LIBER_DEFUNCTORUM, 1960, 5, Role.DECEASED);
+        registry.addAppearance(a.uuid(), death);
+
+        assertEquals(a.uuid(), registry.detach(death).orElseThrow());
+        assertFalse(registry.isOwned(death));
+        assertEquals("NOWAK", registry.rename(a.uuid(), "NOWAK", "Jan").surname());
+        assertEquals(a.uuid(), registry.find(a.uuid()).orElseThrow().uuid());
+    }
 }

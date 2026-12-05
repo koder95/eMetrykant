@@ -2,6 +2,7 @@ package pl.koder95.eme.application;
 
 import lombok.NonNull;
 import lombok.extern.java.Log;
+import pl.koder95.eme.application.LifeEventReader.History;
 import pl.koder95.eme.application.PersonKeyIndex.Candidate;
 import pl.koder95.eme.domain.person.LifeEvent;
 import pl.koder95.eme.domain.person.LifeEventConsistency;
@@ -30,8 +31,8 @@ import java.util.Set;
  * </ul>
  *
  * <p>Wystąpienia są przetwarzane chronologicznie. Gdy polityka nie pozwala na automatyczne
- * przypisanie, powstaje nowa osoba, a dla kandydatów bez sprzeczności
- * {@link MatchSuggestion sugestie scalenia} do ręcznej decyzji.</p>
+ * przypisanie, powstaje nowa osoba; {@link MatchSuggestion sugestie scalenia} do ręcznej decyzji
+ * wyznacza potem {@link MatchSuggestionFinder}.</p>
  */
 @Log
 public class PersonMatchAnalyzer {
@@ -39,11 +40,7 @@ public class PersonMatchAnalyzer {
     private record Pending(ExtractedPerson extraction, LifeEvent event) {
     }
 
-    private static final Comparator<Pending> CHRONOLOGICAL = Comparator
-            .comparingInt((Pending p) -> p.event().date().year())
-            .thenComparing(p -> p.event().date().day(), Comparator.nullsFirst(Comparator.naturalOrder()))
-            .thenComparing(p -> p.event().role())
-            .thenComparing(p -> p.event().appearance().act());
+    private static final Comparator<Pending> CHRONOLOGICAL = Comparator.comparing(Pending::event, LifeEvent.CHRONOLOGICAL);
 
     private final LifeEventReader reader;
     private final NameCollisionDetector collisionDetector;
@@ -58,26 +55,25 @@ public class PersonMatchAnalyzer {
     }
 
     /**
-     * Przypisuje nieprzypisane wystąpienia do osób w rejestrze i zwraca sugestie scalenia.
+     * Przypisuje nieprzypisane wystąpienia do osób w rejestrze. Wystąpienie, którego nie da się
+     * przypisać automatycznie, dostaje nową osobę; sugestie scalenia wyznacza
+     * {@link MatchSuggestionFinder}.
      *
      * @param extractions kandydaci wyciągnięci z indeksów
      * @param registry    rejestr osób (modyfikowany)
-     * @return sugestie scalenia osób, których tożsamości nie dało się rozstrzygnąć automatycznie
      */
-    public List<MatchSuggestion> assign(List<ExtractedPerson> extractions, PersonRegistry registry) {
+    public void assign(List<ExtractedPerson> extractions, PersonRegistry registry) {
         Set<String> collisions = collisionDetector.collidingKeys(extractions);
         PersonKeyIndex keys = PersonKeyIndex.build(registry, reader);
 
-        List<MatchSuggestion> suggestions = new ArrayList<>();
         for (Pending pending : pending(extractions, registry)) {
             try {
                 boolean collision = collisions.contains(pending.extraction().personalDataKey());
-                suggestions.addAll(assignOne(pending, registry, keys, collision));
+                assignOne(pending, registry, keys, collision);
             } catch (RepositoryException ex) {
                 log.warning(() -> "Pominięto wystąpienie " + pending.extraction().appearance() + ": " + ex.getMessage());
             }
         }
-        return suggestions;
     }
 
     private List<Pending> pending(List<ExtractedPerson> extractions, PersonRegistry registry) {
@@ -99,35 +95,29 @@ public class PersonMatchAnalyzer {
         return result;
     }
 
-    private List<MatchSuggestion> assignOne(Pending pending, PersonRegistry registry,
-                                            PersonKeyIndex keys, boolean collision) {
+    private void assignOne(Pending pending, PersonRegistry registry, PersonKeyIndex keys, boolean collision) {
         ExtractedPerson extraction = pending.extraction();
         LifeEvent event = pending.event();
 
         Map<Candidate, Evidence> evidence = new LinkedHashMap<>();
         for (Candidate candidate : keys.candidates(extraction.personalDataKey(), event.date(), registry)) {
-            evidence.put(candidate, LifeEventConsistency.compare(
-                    reader.eventsOf(candidate.person(), registry), List.of(event)));
+            History history = reader.historyOf(candidate.person(), registry);
+            Evidence e = LifeEventConsistency.compare(history.events(), List.of(event));
+            if (!history.isComplete()) {
+                // brak indeksu któregoś aktu kandydata to brak danych, a nie dowód zgodności
+                e = e.withSoftConflict("Niepełna historia: brak indeksu aktu " + history.missing());
+            }
+            evidence.put(candidate, e);
         }
 
         Optional<Candidate> chosen = policy.choose(collision, evidence);
         if (chosen.isPresent()) {
             attach(registry.find(chosen.get().person()).orElseThrow(), event, registry, keys);
-            return List.of();
+            return;
         }
-
         UniquePerson created = registry.register(new UniquePerson(extraction.surname(), extraction.name()));
         keys.addPerson(created);
         attach(created, event, registry, keys);
-
-        List<MatchSuggestion> suggestions = new ArrayList<>();
-        evidence.forEach((candidate, e) -> {
-            if (!e.isContradictory()) {
-                suggestions.add(MatchSuggestion.of(candidate.person(), created.uuid(), e,
-                        candidate.byMarriage(), collision));
-            }
-        });
-        return suggestions;
     }
 
     private static void attach(UniquePerson person, LifeEvent event, PersonRegistry registry, PersonKeyIndex keys) {

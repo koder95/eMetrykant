@@ -8,6 +8,7 @@ import pl.koder95.eme.core.spi.PersonalDataModel;
 import pl.koder95.eme.domain.index.ActNumber;
 
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.function.Function;
 
 /**
@@ -52,7 +53,7 @@ public class PersonalDataModelConverter extends StringConverter<PersonalDataMode
     private String capitalize(String string) {
         String[] words = string.split(" ");
         StringBuilder builder = Arrays.stream(words).map(word -> {
-            String transformed = word.toLowerCase();
+            String transformed = word.toLowerCase(Locale.ROOT);
             char first = transformed.charAt(0);
             return Character.toUpperCase(first) + transformed.substring(1);
         }).reduce(new StringBuilder(), (b, s) -> b.append(s).append(" "), StringBuilder::append);

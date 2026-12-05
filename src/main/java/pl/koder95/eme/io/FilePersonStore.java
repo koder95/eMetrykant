@@ -31,6 +31,8 @@ import java.io.OutputStream;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -74,6 +76,26 @@ public class FilePersonStore {
         NodeList personNodes = root.getElementsByTagName("person");
         for (int i = 0; i < personNodes.getLength(); i++) {
             loadPerson(personNodes.item(i), registry);
+        }
+        NodeList rejectionNodes = root.getElementsByTagName("rejection");
+        for (int i = 0; i < rejectionNodes.getLength(); i++) {
+            loadRejection(rejectionNodes.item(i), registry);
+        }
+    }
+
+    private void loadRejection(Node node, PersonRegistry registry) {
+        String first = attribute(node, "first");
+        String second = attribute(node, "second");
+        try {
+            UUID a = UUID.fromString(first == null ? "" : first);
+            UUID b = UUID.fromString(second == null ? "" : second);
+            if (registry.find(a).isEmpty() || registry.find(b).isEmpty() || a.equals(b)) {
+                log.warning(() -> "Pominięto odrzucenie dotyczące nieznanej osoby: " + first + ", " + second);
+                return;
+            }
+            registry.rejectMatch(a, b);
+        } catch (IllegalArgumentException ex) {
+            log.warning(() -> "Pominięto odrzucenie z niepoprawnym UUID: " + first + ", " + second);
         }
     }
 
@@ -149,6 +171,13 @@ public class FilePersonStore {
                 personElement.appendChild(appearanceElement);
             }
             root.appendChild(personElement);
+        }
+        for (Set<UUID> pair : registry.getRejectedMatches()) {
+            List<UUID> ids = pair.stream().sorted().toList();
+            Element rejection = doc.createElement("rejection");
+            rejection.setAttribute("first", ids.get(0).toString());
+            rejection.setAttribute("second", ids.get(1).toString());
+            root.appendChild(rejection);
         }
         Path tempFile = java.nio.file.Files.createTempFile(xmlPath.getParent(), xmlPath.getFileName().toString(), ".tmp");
         boolean moved = false;

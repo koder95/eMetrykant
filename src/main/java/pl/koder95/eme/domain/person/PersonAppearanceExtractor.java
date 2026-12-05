@@ -6,7 +6,6 @@ import pl.koder95.eme.domain.index.UniqueActNumber;
 import pl.koder95.eme.util.OneOrTwo;
 
 import java.util.List;
-import java.util.Locale;
 import java.util.Optional;
 
 /**
@@ -35,7 +34,7 @@ public class PersonAppearanceExtractor {
 
     /** @return wspólny klucz grupowania dla danych z indeksu i rejestru */
     public static String personalDataKey(String surname, String name) {
-        return (normalize(surname) + "|" + normalize(name)).toLowerCase(Locale.ROOT);
+        return PersonalDataText.personKey(surname, name);
     }
 
     /**
@@ -91,8 +90,8 @@ public class PersonAppearanceExtractor {
     }
 
     private static ExtractedPerson extracted(String surname, String name, UniqueActNumber uan, Role role) {
-        String normalizedSurname = normalize(surname);
-        String normalizedName = normalize(name);
+        String normalizedSurname = PersonalDataText.clean(surname);
+        String normalizedName = PersonalDataText.clean(name);
         if (normalizedSurname.isBlank() || normalizedName.isBlank()) {
             // Bez pełnych danych personalnych nie da się utworzyć UniquePerson (byłaby UNKNOWN),
             // więc podmiot jest pomijany zamiast przerywać przebudowę rejestru.
@@ -103,15 +102,5 @@ public class PersonAppearanceExtractor {
             return null;
         }
         return new ExtractedPerson(normalizedSurname, normalizedName, new PersonAppearance(uan, role));
-    }
-
-    private static final String UTF8_BOM = "\uFEFF";
-
-    private static String normalize(String value) {
-        if (value == null) {
-            return "";
-        }
-        String normalized = value.startsWith(UTF8_BOM) ? value.substring(1) : value;
-        return normalized.trim();
     }
 }

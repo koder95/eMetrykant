@@ -116,13 +116,6 @@ public record EventDate(int year, LocalDate day) {
         return other != null && hasDay() && other.hasDay() && day.equals(other.day);
     }
 
-    /**
-     * @return {@code true}, gdy obie daty znają dzień i są to różne dni
-     */
-    public boolean differsByDay(EventDate other) {
-        return other != null && hasDay() && other.hasDay() && !day.equals(other.day);
-    }
-
     @Override
     public String toString() {
         if (hasDay()) {

@@ -7,11 +7,14 @@ import pl.koder95.eme.application.AppCloseService;
 import pl.koder95.eme.application.IndexManagementService;
 import pl.koder95.eme.application.IndexReloadService;
 import pl.koder95.eme.application.AutoAssignmentPolicy;
+import pl.koder95.eme.application.IndexChangeNotifier;
 import pl.koder95.eme.application.LifeEventReader;
+import pl.koder95.eme.application.MatchSuggestionFinder;
 import pl.koder95.eme.application.NameCollisionDetector;
 import pl.koder95.eme.application.PersonIdentityService;
 import pl.koder95.eme.application.PersonMatchAnalyzer;
 import pl.koder95.eme.application.PersonMerger;
+import pl.koder95.eme.application.PersonRegistrySynchronizer;
 import pl.koder95.eme.application.PersonalDataQueryService;
 import pl.koder95.eme.domain.person.PersonAppearanceExtractor;
 import pl.koder95.eme.domain.person.PersonRegistry;
@@ -59,9 +62,16 @@ public class ApplicationContext {
         this.cabinetAnalyzer = analyzer;
         this.indexRepository = IndexRepositories.createDefault();
         this.personalDataQueryService = new PersonalDataQueryService(cabinetAnalyzer, indexRepository);
-        this.indexReloadService = new IndexReloadService(indexRepository);
-        this.indexManagementService = new IndexManagementService(indexRepository);
+        IndexChangeNotifier indexChangeNotifier = new IndexChangeNotifier();
+        this.indexReloadService = new IndexReloadService(indexRepository, indexChangeNotifier);
+        this.indexManagementService = new IndexManagementService(indexRepository, indexChangeNotifier);
         this.personIdentityService = createPersonIdentityService(indexRepository);
+        // indeksy są źródłem prawdy: każda ich zapisana zmiana przebudowuje rejestr osób (people.xml)
+        indexChangeNotifier.addListener(() -> {
+            if (initialized) {
+                personIdentityService.rebuild();
+            }
+        });
         this.appConfig = new AppConfig(Main.BUNDLE, Main.POLISH, Main.DEFAULT_COLLATOR);
         this.dialogs = new FxDialogs();
         this.appCloseService = new AppCloseService(appConfig, dialogs);
@@ -71,10 +81,13 @@ public class ApplicationContext {
 
     private static PersonIdentityService createPersonIdentityService(MutableIndexRepository indexRepository) {
         LifeEventReader lifeEventReader = new LifeEventReader(indexRepository);
-        PersonMatchAnalyzer analyzer = new PersonMatchAnalyzer(
-                lifeEventReader, new NameCollisionDetector(lifeEventReader), new AutoAssignmentPolicy());
+        NameCollisionDetector collisionDetector = new NameCollisionDetector(lifeEventReader);
         return new PersonIdentityService(indexRepository, new PersonRegistry(), new FilePersonStore(),
-                new PersonAppearanceExtractor(), analyzer, new PersonMerger(lifeEventReader));
+                new PersonAppearanceExtractor(),
+                new PersonRegistrySynchronizer(lifeEventReader),
+                new PersonMatchAnalyzer(lifeEventReader, collisionDetector, new AutoAssignmentPolicy()),
+                new MatchSuggestionFinder(lifeEventReader, collisionDetector),
+                new PersonMerger(lifeEventReader));
     }
 
     public ApplicationContext() {

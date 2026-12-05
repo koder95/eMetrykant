@@ -20,12 +20,13 @@ import java.util.Set;
  *     <li>chrzest jest pierwszym zdarzeniem — żadne inne nie może go poprzedzać,</li>
  *     <li>zgon jest ostatnim zdarzeniem — żadne inne nie może po nim nastąpić,</li>
  *     <li>bierzmowanie nie może nastąpić po pierwszym małżeństwie,</li>
+ *     <li>osoba występuje w danym akcie najwyżej raz (np. nie może być oboma małżonkami),</li>
  *     <li>dwa różne akty tego samego dnia muszą mieć to samo miejsce
  *     (o ile oba je podają) i różne role.</li>
  * </ul>
  *
  * <p>Przy porównaniu dwóch zbiorów zdarzeń sprzecznością jest także różnica
- * znanych imion rodziców oraz różnica daty/miejsca chrztu lub urodzenia
+ * znanych imion rodziców oraz różnica daty (z dokładnością znaną w obu aktach) lub miejsca chrztu albo urodzenia
  * (np. zadeklarowanych w akcie małżeństwa względem aktu chrztu). Różne miejsca
  * zamieszkania nie wykluczają tożsamości (przeprowadzki), ale są
  * {@link Evidence#softConflicts() wątpliwością}, która blokuje automatyczne przypisanie.</p>
@@ -53,6 +54,15 @@ public final class LifeEventConsistency {
 
         public boolean isContradictory() {
             return contradiction.isPresent();
+        }
+
+        /**
+         * @return ta sama ocena z dodatkową wątpliwością
+         */
+        public Evidence withSoftConflict(String reason) {
+            List<String> soft = new ArrayList<>(softConflicts);
+            soft.add(reason);
+            return new Evidence(contradiction, supporting, List.copyOf(soft), confidence);
         }
     }
 
@@ -88,7 +98,11 @@ public final class LifeEventConsistency {
             for (int j = i + 1; j < list.size(); j++) {
                 LifeEvent a = list.get(i);
                 LifeEvent b = list.get(j);
-                if (a.appearance().act().equals(b.appearance().act()) || !a.date().isSameDay(b.date())) {
+                if (a.appearance().act().equals(b.appearance().act())) {
+                    return Optional.of("Dwa wystąpienia w tym samym akcie (np. oboje małżonkowie): "
+                            + describe(a) + ", " + describe(b));
+                }
+                if (!a.date().isSameDay(b.date())) {
                     continue;
                 }
                 if (differ(a.place(), b.place())) {
@@ -125,10 +139,10 @@ public final class LifeEventConsistency {
                 if (differ(a.fatherName(), b.fatherName()) || differ(a.motherName(), b.motherName())) {
                     return contradiction("Różne dane rodziców: " + describe(a) + ", " + describe(b));
                 }
-                if (a.baptismDate().differsByDay(b.baptismDate()) || differ(a.baptismPlace(), b.baptismPlace())) {
+                if (a.baptismDate().compareLeniently(b.baptismDate()) != 0 || differ(a.baptismPlace(), b.baptismPlace())) {
                     return contradiction("Różne dane chrztu: " + describe(a) + ", " + describe(b));
                 }
-                if (a.birthDate().differsByDay(b.birthDate()) || differ(a.birthPlace(), b.birthPlace())) {
+                if (a.birthDate().compareLeniently(b.birthDate()) != 0 || differ(a.birthPlace(), b.birthPlace())) {
                     return contradiction("Różne dane urodzenia: " + describe(a) + ", " + describe(b));
                 }
                 parentsMatch |= same(a.fatherName(), b.fatherName()) || same(a.motherName(), b.motherName());

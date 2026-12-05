@@ -83,8 +83,8 @@ public class SuggestionProvider implements Callback<ISuggestionRequest, Collecti
             Set<String> names = entry.getValue();
             for (String name : names) {
                 if (accept(
-                        beforeSpace.toUpperCase(), afterSpace.toUpperCase(),
-                        surname.toUpperCase(), name.toUpperCase()
+                        beforeSpace.toUpperCase(Locale.ROOT), afterSpace.toUpperCase(Locale.ROOT),
+                        surname.toUpperCase(Locale.ROOT), name.toUpperCase(Locale.ROOT)
                 )) {
                     addTo(suggestions, surname, name);
                 }
@@ -104,7 +104,7 @@ public class SuggestionProvider implements Callback<ISuggestionRequest, Collecti
     /**
      * Metoda sprawdzająca, czy wpisane dane w wyszukiwarce mogą być zaakceptowane w kontekście podanych
      * danych osobowych. Podane ciągi powinny być złożone z WIELKICH LITER (patrz:
-     * {@link String#toUpperCase()}).
+     * {@link String#toUpperCase(java.util.Locale)} z {@link Locale#ROOT}).
      *
      * @param beforeSpace ciąg znaków znajdujących się przed pierwszą spacją
      * @param afterSpace ciąg znaków znajdujących się za pierwszą spacją

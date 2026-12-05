@@ -2,7 +2,7 @@ package pl.koder95.eme.domain.person;
 
 import pl.koder95.eme.domain.index.Index;
 
-import java.util.Locale;
+import java.util.Comparator;
 import java.util.Objects;
 
 /**
@@ -10,7 +10,7 @@ import java.util.Objects;
  * potrzebne do oceny, czy dwa wystąpienia mogą dotyczyć tej samej osoby.
  *
  * <p>Nazwy pól odpowiadają {@code templates.xml}. Wartości tekstowe są znormalizowane
- * ({@link #normalize(String)}), pusty tekst oznacza brak danych.</p>
+ * ({@link PersonalDataText#comparable(String)}), pusty tekst oznacza brak danych.</p>
  *
  * @param appearance    wystąpienie, którego dotyczy zdarzenie
  * @param date          data zdarzenia (dzień albo rok; rok aktu, gdy indeks nie podaje daty)
@@ -21,7 +21,7 @@ import java.util.Objects;
  * @param spouseSurname nazwisko współmałżonka (tylko role małżeńskie)
  * @param baptismDate   data chrztu: własna dla aktu chrztu, deklarowana w akcie małżeństwa
  * @param baptismPlace  miejsce chrztu: własne dla aktu chrztu, deklarowane w akcie małżeństwa
- * @param birthDate     data urodzenia: z aktu chrztu albo deklarowana w akcie małżeństwa
+ * @param birthDate     data urodzenia: z aktu chrztu, deklarowana w akcie małżeństwa albo z aktu zgonu
  * @param birthPlace    miejsce urodzenia: z aktu chrztu albo deklarowane w akcie małżeństwa
  */
 public record LifeEvent(PersonAppearance appearance,
@@ -41,13 +41,13 @@ public record LifeEvent(PersonAppearance appearance,
         date = date == null ? EventDate.UNKNOWN : date;
         baptismDate = baptismDate == null ? EventDate.UNKNOWN : baptismDate;
         birthDate = birthDate == null ? EventDate.UNKNOWN : birthDate;
-        place = normalize(place);
-        residence = normalize(residence);
-        fatherName = normalize(fatherName);
-        motherName = normalize(motherName);
-        spouseSurname = normalize(spouseSurname);
-        baptismPlace = normalize(baptismPlace);
-        birthPlace = normalize(birthPlace);
+        place = PersonalDataText.comparable(place);
+        residence = PersonalDataText.comparable(residence);
+        fatherName = PersonalDataText.comparable(fatherName);
+        motherName = PersonalDataText.comparable(motherName);
+        spouseSurname = PersonalDataText.comparable(spouseSurname);
+        baptismPlace = PersonalDataText.comparable(baptismPlace);
+        birthPlace = PersonalDataText.comparable(birthPlace);
     }
 
     /**
@@ -58,8 +58,7 @@ public record LifeEvent(PersonAppearance appearance,
         return switch (appearance.role()) {
             case BAPTIZED -> {
                 EventDate baptism = EventDate.parse(index.getData("baptism-date"), actYear);
-                String place = firstNonBlank(index.getData("baptism-place"), index.getData("birth-place"));
-                yield new LifeEvent(appearance, baptism, place, "",
+                yield new LifeEvent(appearance, baptism, index.getData("baptism-place"), "",
                         index.getData("father-name"), index.getData("mother-name"), "",
                         EventDate.parseExplicit(index.getData("baptism-date")).orElse(EventDate.UNKNOWN),
                         index.getData("baptism-place"),
@@ -73,7 +72,9 @@ public record LifeEvent(PersonAppearance appearance,
             case DECEASED -> new LifeEvent(appearance, EventDate.parse(index.getData("death-date-time"), actYear),
                     index.getData("death-place"), index.getData("residence"),
                     index.getData("father-name"), index.getData("mother-name"), "",
-                    null, "", null, "");
+                    null, "",
+                    // pole może zawierać datę urodzenia albo sam wiek; wiek nie daje daty
+                    EventDate.parseExplicit(index.getData("birth-date-age")).orElse(EventDate.UNKNOWN), "");
         };
     }
 
@@ -91,6 +92,16 @@ public record LifeEvent(PersonAppearance appearance,
                 index.getData(prefix + "birth-place"));
     }
 
+    /**
+     * Porządek chronologiczny: rok, dzień (zdarzenia bez dnia przed zdarzeniami z dniem w tym samym roku),
+     * rola (chrzest, bierzmowanie, małżeństwo, zgon), numer aktu.
+     */
+    public static final Comparator<LifeEvent> CHRONOLOGICAL = Comparator
+            .comparingInt((LifeEvent e) -> e.date().year())
+            .thenComparing(e -> e.date().day(), Comparator.nullsFirst(Comparator.naturalOrder()))
+            .thenComparing(LifeEvent::role)
+            .thenComparing(e -> e.appearance().act());
+
     public Role role() {
         return appearance.role();
     }
@@ -99,20 +110,4 @@ public record LifeEvent(PersonAppearance appearance,
         return role() == Role.HUSBAND || role() == Role.WIFE;
     }
 
-    private static String firstNonBlank(String first, String second) {
-        return first == null || first.isBlank() ? second : first;
-    }
-
-    private static final String UTF8_BOM = "﻿";
-
-    /**
-     * Normalizacja do porównań: bez BOM, bez skrajnych i wielokrotnych odstępów, małe litery ({@link Locale#ROOT}).
-     */
-    public static String normalize(String value) {
-        if (value == null) {
-            return "";
-        }
-        String normalized = value.startsWith(UTF8_BOM) ? value.substring(1) : value;
-        return normalized.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
-    }
 }

@@ -83,4 +83,33 @@ class LifeEventConsistencyTest {
         assertTrue(matching.confidence() > LifeEventConsistency.BASE_CONFIDENCE);
         assertTrue(LifeEventConsistency.compare(List.of(baptism), List.of(otherParents)).isContradictory());
     }
+
+    @Test
+    void personAppearsAtMostOnceInAnAct() {
+        UniqueActNumber act = new UniqueActNumber(BookType.LIBER_MATRIMONIORUM, 1925, 3, "");
+        LifeEvent husband = new LifeEvent(new PersonAppearance(act, Role.HUSBAND), EventDate.parse("", 1925),
+                "", "", "", "", "Kowalska", null, "", null, "");
+        LifeEvent wife = new LifeEvent(new PersonAppearance(act, Role.WIFE), EventDate.parse("", 1925),
+                "", "", "", "", "Nowak", null, "", null, "");
+
+        assertTrue(LifeEventConsistency.violation(List.of(husband, wife)).isPresent());
+    }
+
+    @Test
+    void baptismAndBirthDetailsAreComparedWithAvailablePrecision() {
+        PersonAppearance a = new PersonAppearance(new UniqueActNumber(BookType.LIBER_BAPTISMORUM, 1900, 1, ""), Role.BAPTIZED);
+        PersonAppearance b = new PersonAppearance(new UniqueActNumber(BookType.LIBER_MATRIMONIORUM, 1925, 1, ""), Role.HUSBAND);
+        LifeEvent baptism = new LifeEvent(a, EventDate.parse("", 1900), "", "", "", "", "",
+                EventDate.parse("1900", 0), "", EventDate.parse("1899", 0), "");
+        LifeEvent otherYear = new LifeEvent(b, EventDate.parse("", 1925), "", "", "", "", "",
+                EventDate.parse("1901", 0), "", null, "");
+        LifeEvent sameYearWithDay = new LifeEvent(b, EventDate.parse("", 1925), "", "", "", "", "",
+                EventDate.parse("1900-04-02", 0), "", EventDate.parse("12.12.1899", 0), "");
+        LifeEvent otherBirthYear = new LifeEvent(b, EventDate.parse("", 1925), "", "", "", "", "",
+                null, "", EventDate.parse("1898", 0), "");
+
+        assertTrue(LifeEventConsistency.compare(List.of(baptism), List.of(otherYear)).isContradictory());
+        assertFalse(LifeEventConsistency.compare(List.of(baptism), List.of(sameYearWithDay)).isContradictory());
+        assertTrue(LifeEventConsistency.compare(List.of(baptism), List.of(otherBirthYear)).isContradictory());
+    }
 }

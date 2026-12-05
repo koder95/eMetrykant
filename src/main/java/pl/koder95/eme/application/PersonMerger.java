@@ -2,11 +2,15 @@ package pl.koder95.eme.application;
 
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
+import pl.koder95.eme.application.LifeEventReader.History;
 import pl.koder95.eme.domain.person.LifeEventConsistency;
+import pl.koder95.eme.domain.person.PersonAppearance;
 import pl.koder95.eme.domain.person.PersonRegistry;
 import pl.koder95.eme.domain.person.UniquePerson;
 import pl.koder95.eme.model.RepositoryException;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -23,8 +27,15 @@ public class PersonMerger {
      * @return opis sprzeczności albo {@link Optional#empty()}, gdy scalenie jest dopuszczalne
      */
     public Optional<String> violation(UUID first, UUID second, PersonRegistry registry) {
-        return LifeEventConsistency.compare(reader.eventsOf(first, registry), reader.eventsOf(second, registry))
-                .contradiction();
+        History a = reader.historyOf(first, registry);
+        History b = reader.historyOf(second, registry);
+        if (!a.isComplete() || !b.isComplete()) {
+            List<PersonAppearance> missing = new ArrayList<>(a.missing());
+            missing.addAll(b.missing());
+            return Optional.of("Indeksy zmieniły się — brak indeksu aktu " + missing
+                    + "; rejestr osób wymaga przebudowy");
+        }
+        return LifeEventConsistency.compare(a.events(), b.events()).contradiction();
     }
 
     /**
