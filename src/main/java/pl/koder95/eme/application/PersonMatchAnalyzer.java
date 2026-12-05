@@ -3,34 +3,48 @@ package pl.koder95.eme.application;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.java.Log;
 import pl.koder95.eme.core.spi.IndexRepository;
-import pl.koder95.eme.domain.index.Index;
+import pl.koder95.eme.domain.person.EventDate;
+import pl.koder95.eme.domain.person.LifeEvent;
+import pl.koder95.eme.domain.person.LifeEventConsistency;
+import pl.koder95.eme.domain.person.LifeEventConsistency.Evidence;
 import pl.koder95.eme.domain.person.PersonAppearance;
 import pl.koder95.eme.domain.person.PersonAppearanceExtractor;
 import pl.koder95.eme.domain.person.PersonAppearanceExtractor.ExtractedPerson;
 import pl.koder95.eme.domain.person.PersonRegistry;
-import pl.koder95.eme.domain.person.Role;
 import pl.koder95.eme.domain.person.UniquePerson;
 import pl.koder95.eme.model.RepositoryException;
 
 import java.util.ArrayList;
-import java.util.EnumMap;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
- * Analizator tożsamości osób — rozstrzyga, czy wystąpienia o tych samych
- * danych personalnych mogą dotyczyć jednej fizycznej osoby.
+ * Analizator tożsamości osób — rozstrzyga, czy wystąpienie w akcie należy do osoby
+ * już znanej rejestrowi, czy do nowej.
  *
- * <p>Polityka konserwatywna: automatycznie jednej osobie przypisywana jest
- * grupa nowych wystąpień tylko wtedy, gdy nie ma osoby o tych samych
- * danych i nie narusza to unikalności ról (najwyżej jeden chrzest, jedno
- * bierzmowanie, jeden zgon). W pozostałych przypadkach
- * każde wystąpienie staje się osobną osobą, a analizator produkuje
- * {@link MatchSuggestion sugestie scalenia} do ręcznej decyzji.</p>
+ * <p>Wystąpienia są analizowane chronologicznie. Kandydatami są osoby o tych samych
+ * danych personalnych, także po zmianie nazwiska w wyniku małżeństwa (od daty ślubu
+ * osoba jest rozpoznawana również pod nazwiskiem współmałżonka). Każdy kandydat jest
+ * oceniany przez {@link LifeEventConsistency}: chronologia chrztu, bierzmowania,
+ * małżeństw i zgonu, miejsca zdarzeń tego samego dnia, dane rodziców oraz
+ * deklarowane dane chrztu i urodzenia.</p>
+ *
+ * <p>Polityka konserwatywna — wystąpienie jest przypisywane automatycznie tylko wtedy, gdy:</p>
+ * <ul>
+ *     <li>istnieje dokładnie jedna osoba-kandydat,</li>
+ *     <li>nie ma sprzeczności ani wątpliwości (np. różnych miejsc zamieszkania),</li>
+ *     <li>dane personalne nie są niejednoznaczne, tzn. nie ma
+ *     dwóch różnych aktów tego samego dnia i w tym samym miejscu na to samo imię i nazwisko.</li>
+ * </ul>
+ * <p>W pozostałych przypadkach powstaje nowa osoba, a dla kandydatów bez sprzeczności
+ * powstają {@link MatchSuggestion sugestie scalenia} do ręcznej decyzji.</p>
  */
 @Log
 @RequiredArgsConstructor
@@ -47,6 +61,15 @@ public class PersonMatchAnalyzer {
     public record MatchSuggestion(UUID first, UUID second, double confidence, List<String> reasons) {
     }
 
+    private record KeyEntry(UUID person, EventDate validFrom, boolean byMarriage) {
+    }
+
+    private record Candidate(UUID person, boolean byMarriage) {
+    }
+
+    private record Prepared(ExtractedPerson extraction, LifeEvent event) {
+    }
+
     private final IndexRepository indexRepository;
 
     /**
@@ -54,138 +77,221 @@ public class PersonMatchAnalyzer {
      *
      * @param extractions kandydaci wyciągnięci z indeksów
      * @param registry    rejestr osób (modyfikowany)
-     * @return sugestie scalenia osób o tych samych danych personalnych
+     * @return sugestie scalenia osób, których tożsamości nie dało się rozstrzygnąć automatycznie
      */
     public List<MatchSuggestion> assign(List<ExtractedPerson> extractions, PersonRegistry registry) {
-        Map<String, List<ExtractedPerson>> groups = new LinkedHashMap<>();
+        Map<PersonAppearance, LifeEvent> events = new HashMap<>();
+        Set<String> ambiguous = ambiguousKeys(extractions, events);
+        Map<String, List<KeyEntry>> keys = keyIndex(registry, events);
+
+        List<Prepared> pending = new ArrayList<>();
         for (ExtractedPerson extraction : extractions) {
-            if (registry.isOwned(extraction.appearance())) {
+            PersonAppearance appearance = extraction.appearance();
+            if (registry.isOwned(appearance)) {
                 continue;
             }
-            if (indexRepository.findByActNumber(extraction.appearance().act()).isEmpty()) {
+            LifeEvent event = event(appearance, events);
+            if (event == null) {
                 // UAN nieznany albo skonfliktowany — wystąpienie nie wskazuje jednoznacznie aktu
-                log.warning(() -> "Pominięto wystąpienie ze skonfliktowanym numerem aktu: "
-                        + extraction.appearance().act());
+                log.warning(() -> "Pominięto wystąpienie ze skonfliktowanym numerem aktu: " + appearance.act());
                 continue;
             }
-            groups.computeIfAbsent(extraction.personalDataKey(), ignored -> new ArrayList<>()).add(extraction);
+            pending.add(new Prepared(extraction, event));
+        }
+        pending.sort(CHRONOLOGICAL);
+
+        List<MatchSuggestion> suggestions = new ArrayList<>();
+        for (Prepared prepared : pending) {
+            try {
+                suggestions.addAll(assignOne(prepared, registry, keys, events, ambiguous));
+            } catch (RepositoryException ex) {
+                log.warning(() -> "Pominięto wystąpienie " + prepared.extraction().appearance()
+                        + ": " + ex.getMessage());
+            }
+        }
+        return suggestions;
+    }
+
+    private static final Comparator<Prepared> CHRONOLOGICAL = Comparator
+            .comparingInt((Prepared p) -> p.event().date().year())
+            .thenComparing(p -> p.event().date().day(), Comparator.nullsFirst(Comparator.naturalOrder()))
+            .thenComparing(p -> p.event().role())
+            .thenComparing(p -> p.event().appearance().act());
+
+    private List<MatchSuggestion> assignOne(Prepared prepared, PersonRegistry registry,
+                                            Map<String, List<KeyEntry>> keys,
+                                            Map<PersonAppearance, LifeEvent> events,
+                                            Set<String> ambiguous) {
+        ExtractedPerson extraction = prepared.extraction();
+        LifeEvent event = prepared.event();
+        String key = extraction.personalDataKey();
+        List<Candidate> candidates = candidates(key, event.date(), registry, keys);
+
+        Map<Candidate, Evidence> evidence = new LinkedHashMap<>();
+        for (Candidate candidate : candidates) {
+            evidence.put(candidate, LifeEventConsistency.compare(
+                    eventsOf(candidate.person(), registry, events), List.of(event)));
         }
 
-        Map<String, List<UUID>> existingByKey = new LinkedHashMap<>();
+        if (!ambiguous.contains(key) && candidates.size() == 1) {
+            Candidate only = candidates.getFirst();
+            Evidence onlyEvidence = evidence.get(only);
+            if (!onlyEvidence.isContradictory() && onlyEvidence.softConflicts().isEmpty()) {
+                attach(only.person(), event, registry, keys);
+                return List.of();
+            }
+        }
+
+        UniquePerson created = registry.register(new UniquePerson(extraction.surname(), extraction.name()));
+        indexKey(keys, PersonAppearanceExtractor.personalDataKey(created.surname(), created.name()),
+                new KeyEntry(created.uuid(), null, false));
+        attach(created.uuid(), event, registry, keys);
+
+        List<MatchSuggestion> suggestions = new ArrayList<>();
+        for (var entry : evidence.entrySet()) {
+            Evidence e = entry.getValue();
+            if (e.isContradictory()) {
+                continue;
+            }
+            List<String> reasons = new ArrayList<>();
+            reasons.add(entry.getKey().byMarriage()
+                    ? "Te same dane personalne po zmianie nazwiska w wyniku małżeństwa"
+                    : "Te same dane personalne");
+            if (ambiguous.contains(key)) {
+                reasons.add("Ten sam dzień i miejsce w innym akcie na te same dane personalne — możliwy zbieg");
+            }
+            reasons.addAll(e.supporting());
+            reasons.addAll(e.softConflicts());
+            suggestions.add(new MatchSuggestion(entry.getKey().person(), created.uuid(),
+                    e.confidence(), List.copyOf(reasons)));
+        }
+        return suggestions;
+    }
+
+    private void attach(UUID personId, LifeEvent event, PersonRegistry registry, Map<String, List<KeyEntry>> keys) {
+        registry.addAppearance(personId, event.appearance());
+        if (event.isMarriage() && !event.spouseSurname().isBlank()) {
+            UniquePerson person = registry.find(personId).orElseThrow();
+            indexKey(keys, PersonAppearanceExtractor.personalDataKey(event.spouseSurname(), person.name()),
+                    new KeyEntry(personId, event.date(), true));
+        }
+    }
+
+    private List<Candidate> candidates(String key, EventDate date, PersonRegistry registry,
+                                       Map<String, List<KeyEntry>> keys) {
+        Map<UUID, Candidate> result = new LinkedHashMap<>();
+        for (KeyEntry entry : keys.getOrDefault(key, List.of())) {
+            if (entry.validFrom() != null && date.isBefore(entry.validFrom())) {
+                continue;
+            }
+            if (registry.find(entry.person()).isEmpty() || registry.getAppearances(entry.person()).isEmpty()) {
+                continue;
+            }
+            // dopasowanie po nazwisku własnym ma pierwszeństwo przed dopasowaniem po nazwisku współmałżonka
+            result.merge(entry.person(), new Candidate(entry.person(), entry.byMarriage()),
+                    (a, b) -> a.byMarriage() ? b : a);
+        }
+        return List.copyOf(result.values());
+    }
+
+    private Map<String, List<KeyEntry>> keyIndex(PersonRegistry registry, Map<PersonAppearance, LifeEvent> events) {
+        Map<String, List<KeyEntry>> keys = new HashMap<>();
         for (UniquePerson person : registry.getPeople()) {
-            String key = PersonAppearanceExtractor.personalDataKey(person.surname(), person.name());
-            if (groups.containsKey(key) && !registry.getAppearances(person.uuid()).isEmpty()) {
-                existingByKey.computeIfAbsent(key, ignored -> new ArrayList<>()).add(person.uuid());
-            }
-        }
-
-        List<MatchSuggestion> suggestions = new ArrayList<>();
-        for (var entry : groups.entrySet()) {
-            List<ExtractedPerson> group = entry.getValue();
-            List<UUID> existing = existingByKey.getOrDefault(entry.getKey(), List.of());
-            if (existing.isEmpty() && canBeSinglePerson(group)) {
-                assignToSinglePerson(group, registry);
-            } else {
-                List<UUID> candidates = new ArrayList<>(existing);
-                candidates.addAll(assignEachSeparately(group, registry));
-                suggestions.addAll(suggestMerges(candidates, existing.size(), registry));
-            }
-        }
-        return suggestions;
-    }
-
-    private boolean canBeSinglePerson(List<ExtractedPerson> group) {
-        Map<Role, Integer> uniqueRoleCounts = new EnumMap<>(Role.class);
-        for (ExtractedPerson extraction : group) {
-            Role role = extraction.appearance().role();
-            if (role.isUniquePerPerson()
-                    && uniqueRoleCounts.merge(role, 1, Integer::sum) > 1) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private void assignToSinglePerson(List<ExtractedPerson> group, PersonRegistry registry) {
-        ExtractedPerson first = group.getFirst();
-        UniquePerson person = registry.register(new UniquePerson(first.surname(), first.name()));
-        for (ExtractedPerson extraction : group) {
-            registry.addAppearance(person.uuid(), extraction.appearance());
-        }
-    }
-
-    private List<UUID> assignEachSeparately(List<ExtractedPerson> group, PersonRegistry registry) {
-        List<UUID> created = new ArrayList<>();
-        for (ExtractedPerson extraction : group) {
-            UniquePerson person = registry.register(new UniquePerson(extraction.surname(), extraction.name()));
-            registry.addAppearance(person.uuid(), extraction.appearance());
-            created.add(person.uuid());
-        }
-        return created;
-    }
-
-    private List<MatchSuggestion> suggestMerges(List<UUID> persons, int firstNew, PersonRegistry registry) {
-        List<MatchSuggestion> suggestions = new ArrayList<>();
-        for (int i = 0; i < persons.size(); i++) {
-            for (int j = Math.max(i + 1, firstNew); j < persons.size(); j++) {
-                UUID a = persons.get(i);
-                UUID b = persons.get(j);
-                if (!unionKeepsRolesUnique(a, b, registry)) {
-                    continue;
-                }
-                List<String> reasons = new ArrayList<>();
-                reasons.add("Te same dane personalne");
-                double confidence = 0.5;
-                if (parentsMatch(a, b, registry)) {
-                    reasons.add("Zgodne dane rodziców w powiązanych aktach");
-                    confidence += 0.3;
-                }
-                suggestions.add(new MatchSuggestion(a, b, confidence, List.copyOf(reasons)));
-            }
-        }
-        return suggestions;
-    }
-
-    private boolean unionKeepsRolesUnique(UUID a, UUID b, PersonRegistry registry) {
-        Map<Role, Integer> counts = new EnumMap<>(Role.class);
-        for (UUID personId : List.of(a, b)) {
-            for (PersonAppearance appearance : registry.getAppearances(personId)) {
-                Role role = appearance.role();
-                if (role.isUniquePerPerson() && counts.merge(role, 1, Integer::sum) > 1) {
-                    return false;
+            indexKey(keys, PersonAppearanceExtractor.personalDataKey(person.surname(), person.name()),
+                    new KeyEntry(person.uuid(), null, false));
+            for (LifeEvent event : eventsOf(person.uuid(), registry, events)) {
+                if (event.isMarriage() && !event.spouseSurname().isBlank()) {
+                    indexKey(keys, PersonAppearanceExtractor.personalDataKey(event.spouseSurname(), person.name()),
+                            new KeyEntry(person.uuid(), event.date(), true));
                 }
             }
         }
-        return true;
+        return keys;
     }
 
-    private boolean parentsMatch(UUID a, UUID b, PersonRegistry registry) {
-        Optional<String> parentsA = parentsOf(a, registry);
-        Optional<String> parentsB = parentsOf(b, registry);
-        return parentsA.isPresent() && parentsA.equals(parentsB);
+    private static void indexKey(Map<String, List<KeyEntry>> keys, String key, KeyEntry entry) {
+        keys.computeIfAbsent(key, ignored -> new ArrayList<>()).add(entry);
     }
 
-    private Optional<String> parentsOf(UUID personId, PersonRegistry registry) {
+    /**
+     * Klucze danych personalnych, dla których istnieją co najmniej dwa różne akty tego samego dnia
+     * i w tym samym miejscu (lub bez podanego miejsca). Takie zbiegi zdarzają się przy popularnych
+     * imionach i nazwiskach, więc dla tych kluczy nie przypisuje się wystąpień automatycznie.
+     */
+    private Set<String> ambiguousKeys(List<ExtractedPerson> extractions, Map<PersonAppearance, LifeEvent> events) {
+        Map<String, List<LifeEvent>> byKey = new HashMap<>();
+        for (ExtractedPerson extraction : extractions) {
+            LifeEvent event = event(extraction.appearance(), events);
+            if (event != null && event.date().hasDay()) {
+                byKey.computeIfAbsent(extraction.personalDataKey(), ignored -> new ArrayList<>()).add(event);
+            }
+        }
+        Set<String> ambiguous = new HashSet<>();
+        for (var entry : byKey.entrySet()) {
+            List<LifeEvent> list = entry.getValue();
+            outer:
+            for (int i = 0; i < list.size(); i++) {
+                for (int j = i + 1; j < list.size(); j++) {
+                    LifeEvent a = list.get(i);
+                    LifeEvent b = list.get(j);
+                    boolean samePlace = a.place().isBlank() || b.place().isBlank() || a.place().equals(b.place());
+                    if (!a.appearance().act().equals(b.appearance().act())
+                            && a.date().isSameDay(b.date()) && samePlace) {
+                        ambiguous.add(entry.getKey());
+                        break outer;
+                    }
+                }
+            }
+        }
+        return ambiguous;
+    }
+
+    private List<LifeEvent> eventsOf(UUID personId, PersonRegistry registry, Map<PersonAppearance, LifeEvent> events) {
+        List<LifeEvent> result = new ArrayList<>();
         for (PersonAppearance appearance : registry.getAppearances(personId)) {
-            Optional<Index> index = indexRepository.findByActNumber(appearance.act());
-            if (index.isEmpty()) {
-                continue;
-            }
-            String father = index.get().getData("father-name").trim();
-            String mother = index.get().getData("mother-name").trim();
-            if (!father.isBlank() || !mother.isBlank()) {
-                return Optional.of((father + "|" + mother).toLowerCase(Locale.ROOT));
+            LifeEvent event = event(appearance, events);
+            if (event != null) {
+                result.add(event);
             }
         }
-        return Optional.empty();
+        return result;
+    }
+
+    private LifeEvent event(PersonAppearance appearance, Map<PersonAppearance, LifeEvent> events) {
+        LifeEvent cached = events.get(appearance);
+        if (cached != null) {
+            return cached;
+        }
+        LifeEvent event = indexRepository.findByActNumber(appearance.act())
+                .map(index -> LifeEvent.of(appearance, index))
+                .orElse(null);
+        if (event != null) {
+            events.put(appearance, event);
+        }
+        return event;
+    }
+
+    /**
+     * Sprawdza, czy scalenie dwóch osób nie narusza reguł {@link LifeEventConsistency}.
+     *
+     * @return opis sprzeczności albo {@link Optional#empty()}, gdy scalenie jest dopuszczalne
+     */
+    public Optional<String> mergeViolation(UUID first, UUID second, PersonRegistry registry) {
+        Map<PersonAppearance, LifeEvent> events = new HashMap<>();
+        return LifeEventConsistency.compare(eventsOf(first, registry, events), eventsOf(second, registry, events))
+                .contradiction();
     }
 
     /**
      * Scala dwie osoby po ręcznym potwierdzeniu sugestii.
      *
-     * @throws RepositoryException gdy scalenie narusza spójność rejestru
+     * @throws RepositoryException gdy scalenie narusza spójność rejestru albo reguły integralności zdarzeń
      */
     public UniquePerson merge(MatchSuggestion suggestion, PersonRegistry registry) {
+        Optional<String> violation = mergeViolation(suggestion.first(), suggestion.second(), registry);
+        if (violation.isPresent()) {
+            throw new RepositoryException("Nie można scalić osób: " + violation.get());
+        }
         return registry.merge(suggestion.first(), suggestion.second());
     }
 }

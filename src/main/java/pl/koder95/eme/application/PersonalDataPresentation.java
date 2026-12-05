@@ -2,6 +2,8 @@ package pl.koder95.eme.application;
 
 import pl.koder95.eme.core.spi.PersonalDataModel;
 
+import java.util.Locale;
+
 /**
  * Model prezentacyjny danych osobowych dla UI.
  */
@@ -24,7 +26,7 @@ public record PersonalDataPresentation(
     }
 
     public String fullName() {
-        return name.isBlank() ? surname.toUpperCase() : surname.toUpperCase() + " " + name;
+        return name.isBlank() ? surname.toUpperCase(Locale.ROOT) : surname.toUpperCase(Locale.ROOT) + " " + name;
     }
 
     @Override

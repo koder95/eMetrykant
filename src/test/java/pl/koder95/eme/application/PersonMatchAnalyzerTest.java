@@ -9,11 +9,14 @@ import pl.koder95.eme.domain.index.BookType;
 import pl.koder95.eme.domain.index.Index;
 import pl.koder95.eme.domain.index.UniqueActNumber;
 import pl.koder95.eme.domain.index.UniqueActNumberRegistry;
+import pl.koder95.eme.domain.person.LifeEventConsistency;
+import pl.koder95.eme.domain.person.PersonAppearance;
 import pl.koder95.eme.domain.person.PersonAppearanceExtractor;
 import pl.koder95.eme.domain.person.PersonAppearanceExtractor.ExtractedPerson;
 import pl.koder95.eme.domain.person.PersonRegistry;
 import pl.koder95.eme.domain.person.Role;
 import pl.koder95.eme.io.FilePersonStore;
+import pl.koder95.eme.model.RepositoryException;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -22,6 +25,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -98,13 +103,214 @@ class PersonMatchAnalyzerTest {
                 .assign(extractAll(repository), registry);
 
         assertEquals(3, registry.getPeople().size(), "ambiguous data must not be auto-merged");
-        // sugestie tylko dla par, których scalenie nie łamie unikalności ról (chrzest+zgon, nie chrzest+chrzest)
-        assertEquals(2, suggestions.size());
-        assertTrue(suggestions.stream().anyMatch(s -> s.confidence() > 0.5
-                        && s.reasons().stream().anyMatch(r -> r.contains("rodziców"))),
+        // chrzest+chrzest łamie unikalność ról, a zgon z innymi rodzicami wyklucza tożsamość —
+        // zostaje jedna sugestia: chrzest (Piotr, Anna) + zgon (Piotr, Anna)
+        assertEquals(1, suggestions.size());
+        MatchSuggestion suggestion = suggestions.getFirst();
+        assertTrue(suggestion.confidence() > LifeEventConsistency.BASE_CONFIDENCE);
+        assertTrue(suggestion.reasons().stream().anyMatch(r -> r.contains("rodziców")),
                 "matching parents should raise confidence");
-        assertTrue(suggestions.stream().anyMatch(s -> s.confidence() == 0.5),
-                "pair with different parents keeps base confidence");
+    }
+
+    @Test
+    void incompleteNamesAreSkippedWithoutAbortingAssignment() {
+        StubRepository repository = StubRepository.of(
+                index(BookType.LIBER_BAPTISMORUM, Map.of("an", "1/1900", "surname", "Nowak", "name", "")),
+                index(BookType.LIBER_BAPTISMORUM, Map.of("an", "2/1900", "surname", "", "name", "Jan")),
+                index(BookType.LIBER_BAPTISMORUM, Map.of("an", "3/1900", "surname", "Kowal", "name", "Adam"))
+        );
+        PersonRegistry registry = new PersonRegistry();
+
+        new PersonMatchAnalyzer(repository).assign(extractAll(repository), registry);
+
+        assertEquals(1, registry.getPeople().size());
+        assertEquals("Kowal", registry.getPeople().iterator().next().surname());
+    }
+
+    @Test
+    void deathBeforeMarriageExcludesIdentity() {
+        StubRepository repository = StubRepository.of(
+                index(BookType.LIBER_DEFUNCTORUM, Map.of("an", "5/1920", "surname", "Nowak", "name", "Jan")),
+                index(BookType.LIBER_MATRIMONIORUM, Map.of("an", "3/1925",
+                        "husband-surname", "Nowak", "husband-name", "Jan",
+                        "wife-surname", "Kowalska", "wife-name", "Maria"))
+        );
+        PersonRegistry registry = new PersonRegistry();
+
+        List<MatchSuggestion> suggestions = new PersonMatchAnalyzer(repository)
+                .assign(extractAll(repository), registry);
+
+        assertEquals(3, registry.getPeople().size(), "Jan Nowak (zgon 1920) i Jan Nowak (ślub 1925) to różne osoby");
+        assertTrue(suggestions.isEmpty());
+    }
+
+    @Test
+    void confirmationAfterMarriageExcludesIdentity() {
+        StubRepository repository = StubRepository.of(
+                index(BookType.LIBER_MATRIMONIORUM, Map.of("an", "3/1925",
+                        "husband-surname", "Nowak", "husband-name", "Jan",
+                        "wife-surname", "Kowalska", "wife-name", "Maria")),
+                index(BookType.LIBER_CONFIRMATORUM, Map.of("an", "7/1930", "surname", "Nowak", "name", "Jan"))
+        );
+        PersonRegistry registry = new PersonRegistry();
+
+        List<MatchSuggestion> suggestions = new PersonMatchAnalyzer(repository)
+                .assign(extractAll(repository), registry);
+
+        assertEquals(3, registry.getPeople().size());
+        assertTrue(suggestions.isEmpty());
+    }
+
+    @Test
+    void wifeIsRecognisedUnderHusbandsSurnameAfterMarriage() {
+        Index baptism = index(BookType.LIBER_BAPTISMORUM, Map.of("an", "1/1900", "surname", "Kowalska", "name", "Maria"));
+        Index marriage = index(BookType.LIBER_MATRIMONIORUM, Map.of("an", "3/1925",
+                "husband-surname", "Nowak", "husband-name", "Jan",
+                "wife-surname", "Kowalska", "wife-name", "Maria"));
+        Index death = index(BookType.LIBER_DEFUNCTORUM, Map.of("an", "9/1980", "surname", "Nowak", "name", "Maria"));
+        StubRepository repository = StubRepository.of(baptism, marriage, death);
+        PersonRegistry registry = new PersonRegistry();
+
+        List<MatchSuggestion> suggestions = new PersonMatchAnalyzer(repository)
+                .assign(extractAll(repository), registry);
+
+        assertTrue(suggestions.isEmpty());
+        UUID maria = registry.findOwner(EXTRACTOR.extract(baptism).getFirst().appearance()).orElseThrow();
+        assertEquals(Set.of(Role.BAPTIZED, Role.WIFE, Role.DECEASED),
+                registry.getAppearances(maria).stream().map(PersonAppearance::role).collect(Collectors.toSet()));
+    }
+
+    @Test
+    void husbandsSurnameIsNotUsedBeforeMarriage() {
+        Index marriage = index(BookType.LIBER_MATRIMONIORUM, Map.of("an", "3/1925",
+                "husband-surname", "Nowak", "husband-name", "Jan",
+                "wife-surname", "Kowalska", "wife-name", "Maria"));
+        StubRepository first = StubRepository.of(marriage);
+        PersonRegistry registry = new PersonRegistry();
+        new PersonMatchAnalyzer(first).assign(extractAll(first), registry);
+
+        // akt chrztu dodany później: Maria Nowak ochrzczona przed ślubem Marii z d. Kowalskiej z Janem Nowakiem
+        Index baptism = index(BookType.LIBER_BAPTISMORUM, Map.of("an", "1/1901", "surname", "Nowak", "name", "Maria"));
+        StubRepository second = StubRepository.of(marriage, baptism);
+        List<MatchSuggestion> suggestions = new PersonMatchAnalyzer(second).assign(extractAll(second), registry);
+
+        assertEquals(3, registry.getPeople().size(), "nazwisko męża obowiązuje dopiero od ślubu");
+        assertTrue(suggestions.isEmpty());
+    }
+
+    @Test
+    void wifeMatchedByHusbandsSurnameAfterReload() {
+        Index marriage = index(BookType.LIBER_MATRIMONIORUM, Map.of("an", "3/1925",
+                "husband-surname", "Nowak", "husband-name", "Jan",
+                "wife-surname", "Kowalska", "wife-name", "Maria"));
+        StubRepository first = StubRepository.of(marriage);
+        PersonRegistry registry = new PersonRegistry();
+        new PersonMatchAnalyzer(first).assign(extractAll(first), registry);
+        UUID wife = registry.findOwner(EXTRACTOR.extract(marriage).get(1).appearance()).orElseThrow();
+
+        Index death = index(BookType.LIBER_DEFUNCTORUM, Map.of("an", "9/1980", "surname", "Nowak", "name", "Maria"));
+        StubRepository second = StubRepository.of(marriage, death);
+        new PersonMatchAnalyzer(second).assign(extractAll(second), registry);
+
+        assertEquals(wife, registry.findOwner(EXTRACTOR.extract(death).getFirst().appearance()).orElseThrow());
+        assertEquals(2, registry.getPeople().size());
+    }
+
+    @Test
+    void sameDayDifferentPlaceExcludesIdentity() {
+        StubRepository repository = StubRepository.of(
+                index(BookType.LIBER_BAPTISMORUM, Map.of("an", "1/1950", "surname", "Nowak", "name", "Jan",
+                        "baptism-date", "1950-05-01", "baptism-place", "Kraków")),
+                index(BookType.LIBER_CONFIRMATORUM, Map.of("an", "2/1950", "surname", "Nowak", "name", "Jan",
+                        "date", "01.05.1950", "place", "Gdańsk"))
+        );
+        PersonRegistry registry = new PersonRegistry();
+
+        List<MatchSuggestion> suggestions = new PersonMatchAnalyzer(repository)
+                .assign(extractAll(repository), registry);
+
+        assertEquals(2, registry.getPeople().size());
+        assertTrue(suggestions.isEmpty());
+    }
+
+    @Test
+    void sameDaySamePlaceNamesakesAreNotMergedAutomatically() {
+        // dwóch niespokrewnionych Janów Kowalskich ochrzczonych tego samego dnia w tej samej parafii
+        Index adamsFather = index(BookType.LIBER_BAPTISMORUM, Map.of("an", "1/1900", "surname", "Kowalski",
+                "name", "Jan", "baptism-date", "1900-03-04", "baptism-place", "Wola",
+                "father-name", "Piotr", "mother-name", "Anna"));
+        Index zofiasFather = index(BookType.LIBER_BAPTISMORUM, Map.of("an", "2/1900", "surname", "Kowalski",
+                "name", "Jan", "baptism-date", "1900-03-04", "baptism-place", "Wola",
+                "father-name", "Paweł", "mother-name", "Ewa"));
+        Index marriage = index(BookType.LIBER_MATRIMONIORUM, Map.of("an", "3/1925",
+                "husband-surname", "Kowalski", "husband-name", "Jan",
+                "wife-surname", "Lis", "wife-name", "Zofia"));
+        StubRepository repository = StubRepository.of(adamsFather, zofiasFather, marriage);
+        PersonRegistry registry = new PersonRegistry();
+
+        List<MatchSuggestion> suggestions = new PersonMatchAnalyzer(repository)
+                .assign(extractAll(repository), registry);
+
+        UUID husband = registry.findOwner(EXTRACTOR.extract(marriage).getFirst().appearance()).orElseThrow();
+        assertEquals(1, registry.getAppearances(husband).size(), "zbieg imion — ślub nie może być przypisany automatycznie");
+        assertEquals(4, registry.getPeople().size());
+        assertEquals(2, suggestions.size(), "obaj Janowie są kandydatami do ręcznej decyzji");
+        assertTrue(suggestions.stream().allMatch(s -> s.reasons().stream().anyMatch(r -> r.contains("zbieg"))));
+    }
+
+    @Test
+    void differentParentsDeclaredInMarriageExcludeIdentity() {
+        StubRepository repository = StubRepository.of(
+                index(BookType.LIBER_BAPTISMORUM, Map.of("an", "1/1900", "surname", "Nowak", "name", "Jan",
+                        "father-name", "Piotr", "mother-name", "Anna")),
+                index(BookType.LIBER_MATRIMONIORUM, Map.of("an", "3/1925",
+                        "husband-surname", "Nowak", "husband-name", "Jan",
+                        "husband-father-name", "Tomasz", "husband-mother-name", "Maria",
+                        "wife-surname", "Kowalska", "wife-name", "Maria"))
+        );
+        PersonRegistry registry = new PersonRegistry();
+
+        List<MatchSuggestion> suggestions = new PersonMatchAnalyzer(repository)
+                .assign(extractAll(repository), registry);
+
+        assertEquals(3, registry.getPeople().size());
+        assertTrue(suggestions.isEmpty());
+    }
+
+    @Test
+    void differentResidenceOnlyProducesSuggestion() {
+        StubRepository repository = StubRepository.of(
+                index(BookType.LIBER_MATRIMONIORUM, Map.of("an", "3/1925",
+                        "husband-surname", "Nowak", "husband-name", "Jan", "husband-residence", "Wola",
+                        "wife-surname", "Kowalska", "wife-name", "Maria")),
+                index(BookType.LIBER_DEFUNCTORUM, Map.of("an", "9/1970", "surname", "Nowak", "name", "Jan",
+                        "residence", "Kraków"))
+        );
+        PersonRegistry registry = new PersonRegistry();
+
+        List<MatchSuggestion> suggestions = new PersonMatchAnalyzer(repository)
+                .assign(extractAll(repository), registry);
+
+        assertEquals(3, registry.getPeople().size());
+        assertEquals(1, suggestions.size());
+        assertTrue(suggestions.getFirst().reasons().stream().anyMatch(r -> r.contains("zamieszkania")));
+    }
+
+    @Test
+    void mergeRejectsChronologicallyInconsistentPersons() {
+        StubRepository repository = StubRepository.of(
+                index(BookType.LIBER_DEFUNCTORUM, Map.of("an", "5/1920", "surname", "Nowak", "name", "Jan")),
+                index(BookType.LIBER_CONFIRMATORUM, Map.of("an", "7/1930", "surname", "Nowak", "name", "Jan"))
+        );
+        PersonRegistry registry = new PersonRegistry();
+        PersonMatchAnalyzer analyzer = new PersonMatchAnalyzer(repository);
+        analyzer.assign(extractAll(repository), registry);
+        List<UUID> people = registry.getPeople().stream().map(p -> p.uuid()).toList();
+
+        assertEquals(2, people.size());
+        assertTrue(analyzer.mergeViolation(people.get(0), people.get(1), registry).isPresent());
+        assertThrows(RepositoryException.class, () -> analyzer.merge(
+                new MatchSuggestion(people.get(0), people.get(1), 0.5, List.of()), registry));
     }
 
     @Test

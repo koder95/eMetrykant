@@ -1,5 +1,6 @@
 package pl.koder95.eme.domain.person;
 
+import lombok.extern.java.Log;
 import pl.koder95.eme.domain.index.Index;
 import pl.koder95.eme.domain.index.UniqueActNumber;
 import pl.koder95.eme.util.OneOrTwo;
@@ -16,6 +17,7 @@ import java.util.Optional;
  * jednoznacznego {@link UniqueActNumber} są pomijane, bo wystąpienia
  * odwołują się do aktów wyłącznie przez ich unikalne numery.</p>
  */
+@Log
 public class PersonAppearanceExtractor {
 
     /**
@@ -91,7 +93,13 @@ public class PersonAppearanceExtractor {
     private static ExtractedPerson extracted(String surname, String name, UniqueActNumber uan, Role role) {
         String normalizedSurname = normalize(surname);
         String normalizedName = normalize(name);
-        if (normalizedSurname.isBlank() && normalizedName.isBlank()) {
+        if (normalizedSurname.isBlank() || normalizedName.isBlank()) {
+            // Bez pełnych danych personalnych nie da się utworzyć UniquePerson (byłaby UNKNOWN),
+            // więc podmiot jest pomijany zamiast przerywać przebudowę rejestru.
+            if (!normalizedSurname.isBlank() || !normalizedName.isBlank()) {
+                log.fine(() -> "Pominięto podmiot z niekompletnymi danymi personalnymi w akcie " + uan
+                        + ": surname='" + normalizedSurname + "', name='" + normalizedName + "'");
+            }
             return null;
         }
         return new ExtractedPerson(normalizedSurname, normalizedName, new PersonAppearance(uan, role));

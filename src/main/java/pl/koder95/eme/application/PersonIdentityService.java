@@ -11,6 +11,7 @@ import pl.koder95.eme.domain.person.PersonAppearanceExtractor.ExtractedPerson;
 import pl.koder95.eme.domain.person.PersonRegistry;
 import pl.koder95.eme.domain.person.UniquePerson;
 import pl.koder95.eme.io.FilePersonStore;
+import pl.koder95.eme.model.RepositoryException;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -67,8 +68,12 @@ public class PersonIdentityService {
      * Scala dwie osoby (decyzja ręczna) i utrwala wynik.
      *
      * @return osoba docelowa
+     * @throws RepositoryException gdy scalenie narusza reguły integralności zdarzeń albo spójność rejestru
      */
     public synchronized UniquePerson merge(UUID targetId, UUID sourceId) {
+        analyzer.mergeViolation(targetId, sourceId, registry).ifPresent(violation -> {
+            throw new RepositoryException("Nie można scalić osób: " + violation);
+        });
         UniquePerson merged = registry.merge(targetId, sourceId);
         suggestions.removeIf(s -> involves(s, sourceId));
         save();
