@@ -2,7 +2,6 @@ package pl.koder95.eme.application;
 
 import lombok.NonNull;
 import lombok.extern.java.Log;
-import pl.koder95.eme.application.PersonMatchAnalyzer.MatchSuggestion;
 import pl.koder95.eme.core.spi.IndexRepository;
 import pl.koder95.eme.domain.index.BookType;
 import pl.koder95.eme.domain.person.PersonAppearance;
@@ -11,7 +10,6 @@ import pl.koder95.eme.domain.person.PersonAppearanceExtractor.ExtractedPerson;
 import pl.koder95.eme.domain.person.PersonRegistry;
 import pl.koder95.eme.domain.person.UniquePerson;
 import pl.koder95.eme.io.FilePersonStore;
-import pl.koder95.eme.model.RepositoryException;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -32,17 +30,23 @@ public class PersonIdentityService {
     private final IndexRepository indexRepository;
     private final PersonRegistry registry;
     private final FilePersonStore store;
-    private final PersonAppearanceExtractor extractor = new PersonAppearanceExtractor();
+    private final PersonAppearanceExtractor extractor;
     private final PersonMatchAnalyzer analyzer;
+    private final PersonMerger merger;
     private final List<MatchSuggestion> suggestions = new ArrayList<>();
 
     public PersonIdentityService(@NonNull IndexRepository indexRepository,
                                  @NonNull PersonRegistry registry,
-                                 @NonNull FilePersonStore store) {
+                                 @NonNull FilePersonStore store,
+                                 @NonNull PersonAppearanceExtractor extractor,
+                                 @NonNull PersonMatchAnalyzer analyzer,
+                                 @NonNull PersonMerger merger) {
         this.indexRepository = indexRepository;
         this.registry = registry;
         this.store = store;
-        this.analyzer = new PersonMatchAnalyzer(indexRepository);
+        this.extractor = extractor;
+        this.analyzer = analyzer;
+        this.merger = merger;
     }
 
     /**
@@ -71,10 +75,7 @@ public class PersonIdentityService {
      * @throws RepositoryException gdy scalenie narusza reguły integralności zdarzeń albo spójność rejestru
      */
     public synchronized UniquePerson merge(UUID targetId, UUID sourceId) {
-        analyzer.mergeViolation(targetId, sourceId, registry).ifPresent(violation -> {
-            throw new RepositoryException("Nie można scalić osób: " + violation);
-        });
-        UniquePerson merged = registry.merge(targetId, sourceId);
+        UniquePerson merged = merger.merge(targetId, sourceId, registry);
         suggestions.removeIf(s -> involves(s, sourceId));
         save();
         return merged;

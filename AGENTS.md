@@ -66,13 +66,18 @@ Built but not reachable from the UI:
   `domain/person/*`, `io/FilePersonStore`). `ApplicationContext.initialize()` calls
   `PersonIdentityService.rebuild()` on startup, which writes `people.xml` next to `indices.xml`,
   but `ApplicationContext.getPersonIdentityService()` has no callers. So `merge`, `split`,
-  `getSuggestions` and `getPeople` (and `PersonMatchAnalyzer.merge`) are API waiting for a future
+  `getSuggestions` and `getPeople` (and `PersonMerger`, used by `merge`) are API waiting for a future
   view for reviewing merge suggestions. Merge suggestions are not persisted.
 
 ### Person identity rules
 
-`PersonMatchAnalyzer` handles appearances in date order and checks every candidate with
-`domain/person/LifeEventConsistency`. An appearance is attached to an existing person only when there is exactly one
+`PersonMatchAnalyzer` handles appearances in date order and only coordinates its collaborators
+(all in `application/`, wired in `ApplicationContext.createPersonIdentityService`):
+`LifeEventReader` reads dates, places and parents from indices, `NameCollisionDetector` finds
+name collisions, `PersonKeyIndex` finds candidates (also by the spouse's surname),
+`domain/person/LifeEventConsistency` evaluates each candidate, `AutoAssignmentPolicy` decides
+on automatic attachment and `MatchSuggestion.of` builds suggestions. `PersonMerger` validates
+manual merges with the same rules. An appearance is attached to an existing person only when there is exactly one
 candidate, no contradiction or doubt, and no name collision (two acts on the same day and in the
 same place for the same name). Otherwise a new person is created and merge suggestions are produced.
 Rules: at most one baptism, confirmation and death per person; baptism comes first and death comes last;

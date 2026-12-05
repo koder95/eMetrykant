@@ -2,7 +2,6 @@ package pl.koder95.eme.application;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import pl.koder95.eme.application.PersonMatchAnalyzer.MatchSuggestion;
 import pl.koder95.eme.core.spi.IndexRepository;
 import pl.koder95.eme.domain.index.Book;
 import pl.koder95.eme.domain.index.BookType;
@@ -62,6 +61,11 @@ class PersonMatchAnalyzerTest {
         return Index.create(new Book(type.getBookName()), data);
     }
 
+    private static PersonMatchAnalyzer analyzer(IndexRepository repository) {
+        LifeEventReader reader = new LifeEventReader(repository);
+        return new PersonMatchAnalyzer(reader, new NameCollisionDetector(reader), new AutoAssignmentPolicy());
+    }
+
     private static List<ExtractedPerson> extractAll(StubRepository repository) {
         List<ExtractedPerson> extractions = new ArrayList<>();
         repository.indices().forEach(i -> extractions.addAll(EXTRACTOR.extract(i)));
@@ -76,7 +80,7 @@ class PersonMatchAnalyzerTest {
         );
         PersonRegistry registry = new PersonRegistry();
 
-        List<MatchSuggestion> suggestions = new PersonMatchAnalyzer(repository)
+        List<MatchSuggestion> suggestions = analyzer(repository)
                 .assign(extractAll(repository), registry);
 
         assertTrue(suggestions.isEmpty());
@@ -99,7 +103,7 @@ class PersonMatchAnalyzerTest {
         );
         PersonRegistry registry = new PersonRegistry();
 
-        List<MatchSuggestion> suggestions = new PersonMatchAnalyzer(repository)
+        List<MatchSuggestion> suggestions = analyzer(repository)
                 .assign(extractAll(repository), registry);
 
         assertEquals(3, registry.getPeople().size(), "ambiguous data must not be auto-merged");
@@ -121,7 +125,7 @@ class PersonMatchAnalyzerTest {
         );
         PersonRegistry registry = new PersonRegistry();
 
-        new PersonMatchAnalyzer(repository).assign(extractAll(repository), registry);
+        analyzer(repository).assign(extractAll(repository), registry);
 
         assertEquals(1, registry.getPeople().size());
         assertEquals("Kowal", registry.getPeople().iterator().next().surname());
@@ -137,7 +141,7 @@ class PersonMatchAnalyzerTest {
         );
         PersonRegistry registry = new PersonRegistry();
 
-        List<MatchSuggestion> suggestions = new PersonMatchAnalyzer(repository)
+        List<MatchSuggestion> suggestions = analyzer(repository)
                 .assign(extractAll(repository), registry);
 
         assertEquals(3, registry.getPeople().size(), "Jan Nowak (zgon 1920) i Jan Nowak (ślub 1925) to różne osoby");
@@ -154,7 +158,7 @@ class PersonMatchAnalyzerTest {
         );
         PersonRegistry registry = new PersonRegistry();
 
-        List<MatchSuggestion> suggestions = new PersonMatchAnalyzer(repository)
+        List<MatchSuggestion> suggestions = analyzer(repository)
                 .assign(extractAll(repository), registry);
 
         assertEquals(3, registry.getPeople().size());
@@ -171,7 +175,7 @@ class PersonMatchAnalyzerTest {
         StubRepository repository = StubRepository.of(baptism, marriage, death);
         PersonRegistry registry = new PersonRegistry();
 
-        List<MatchSuggestion> suggestions = new PersonMatchAnalyzer(repository)
+        List<MatchSuggestion> suggestions = analyzer(repository)
                 .assign(extractAll(repository), registry);
 
         assertTrue(suggestions.isEmpty());
@@ -187,12 +191,12 @@ class PersonMatchAnalyzerTest {
                 "wife-surname", "Kowalska", "wife-name", "Maria"));
         StubRepository first = StubRepository.of(marriage);
         PersonRegistry registry = new PersonRegistry();
-        new PersonMatchAnalyzer(first).assign(extractAll(first), registry);
+        analyzer(first).assign(extractAll(first), registry);
 
         // akt chrztu dodany później: Maria Nowak ochrzczona przed ślubem Marii z d. Kowalskiej z Janem Nowakiem
         Index baptism = index(BookType.LIBER_BAPTISMORUM, Map.of("an", "1/1901", "surname", "Nowak", "name", "Maria"));
         StubRepository second = StubRepository.of(marriage, baptism);
-        List<MatchSuggestion> suggestions = new PersonMatchAnalyzer(second).assign(extractAll(second), registry);
+        List<MatchSuggestion> suggestions = analyzer(second).assign(extractAll(second), registry);
 
         assertEquals(3, registry.getPeople().size(), "nazwisko męża obowiązuje dopiero od ślubu");
         assertTrue(suggestions.isEmpty());
@@ -205,12 +209,12 @@ class PersonMatchAnalyzerTest {
                 "wife-surname", "Kowalska", "wife-name", "Maria"));
         StubRepository first = StubRepository.of(marriage);
         PersonRegistry registry = new PersonRegistry();
-        new PersonMatchAnalyzer(first).assign(extractAll(first), registry);
+        analyzer(first).assign(extractAll(first), registry);
         UUID wife = registry.findOwner(EXTRACTOR.extract(marriage).get(1).appearance()).orElseThrow();
 
         Index death = index(BookType.LIBER_DEFUNCTORUM, Map.of("an", "9/1980", "surname", "Nowak", "name", "Maria"));
         StubRepository second = StubRepository.of(marriage, death);
-        new PersonMatchAnalyzer(second).assign(extractAll(second), registry);
+        analyzer(second).assign(extractAll(second), registry);
 
         assertEquals(wife, registry.findOwner(EXTRACTOR.extract(death).getFirst().appearance()).orElseThrow());
         assertEquals(2, registry.getPeople().size());
@@ -226,7 +230,7 @@ class PersonMatchAnalyzerTest {
         );
         PersonRegistry registry = new PersonRegistry();
 
-        List<MatchSuggestion> suggestions = new PersonMatchAnalyzer(repository)
+        List<MatchSuggestion> suggestions = analyzer(repository)
                 .assign(extractAll(repository), registry);
 
         assertEquals(2, registry.getPeople().size());
@@ -248,7 +252,7 @@ class PersonMatchAnalyzerTest {
         StubRepository repository = StubRepository.of(adamsFather, zofiasFather, marriage);
         PersonRegistry registry = new PersonRegistry();
 
-        List<MatchSuggestion> suggestions = new PersonMatchAnalyzer(repository)
+        List<MatchSuggestion> suggestions = analyzer(repository)
                 .assign(extractAll(repository), registry);
 
         UUID husband = registry.findOwner(EXTRACTOR.extract(marriage).getFirst().appearance()).orElseThrow();
@@ -270,7 +274,7 @@ class PersonMatchAnalyzerTest {
         );
         PersonRegistry registry = new PersonRegistry();
 
-        List<MatchSuggestion> suggestions = new PersonMatchAnalyzer(repository)
+        List<MatchSuggestion> suggestions = analyzer(repository)
                 .assign(extractAll(repository), registry);
 
         assertEquals(3, registry.getPeople().size());
@@ -288,7 +292,7 @@ class PersonMatchAnalyzerTest {
         );
         PersonRegistry registry = new PersonRegistry();
 
-        List<MatchSuggestion> suggestions = new PersonMatchAnalyzer(repository)
+        List<MatchSuggestion> suggestions = analyzer(repository)
                 .assign(extractAll(repository), registry);
 
         assertEquals(3, registry.getPeople().size());
@@ -303,14 +307,14 @@ class PersonMatchAnalyzerTest {
                 index(BookType.LIBER_CONFIRMATORUM, Map.of("an", "7/1930", "surname", "Nowak", "name", "Jan"))
         );
         PersonRegistry registry = new PersonRegistry();
-        PersonMatchAnalyzer analyzer = new PersonMatchAnalyzer(repository);
-        analyzer.assign(extractAll(repository), registry);
+        analyzer(repository).assign(extractAll(repository), registry);
         List<UUID> people = registry.getPeople().stream().map(p -> p.uuid()).toList();
+        PersonMerger merger = new PersonMerger(new LifeEventReader(repository));
 
         assertEquals(2, people.size());
-        assertTrue(analyzer.mergeViolation(people.get(0), people.get(1), registry).isPresent());
-        assertThrows(RepositoryException.class, () -> analyzer.merge(
-                new MatchSuggestion(people.get(0), people.get(1), 0.5, List.of()), registry));
+        assertTrue(merger.violation(people.get(0), people.get(1), registry).isPresent());
+        assertThrows(RepositoryException.class, () -> merger.merge(people.get(0), people.get(1), registry));
+        assertEquals(2, registry.getPeople().size(), "rejected merge must not change the registry");
     }
 
     @Test
@@ -323,7 +327,7 @@ class PersonMatchAnalyzerTest {
         );
         PersonRegistry registry = new PersonRegistry();
 
-        new PersonMatchAnalyzer(repository).assign(extractAll(repository), registry);
+        analyzer(repository).assign(extractAll(repository), registry);
 
         assertEquals(2, registry.getPeople().size());
         assertTrue(registry.getPeople().stream().anyMatch(p -> p.surname().equals("Kowalska")));
@@ -342,7 +346,7 @@ class PersonMatchAnalyzerTest {
         );
         PersonRegistry registry = new PersonRegistry();
 
-        List<MatchSuggestion> suggestions = new PersonMatchAnalyzer(repository)
+        List<MatchSuggestion> suggestions = analyzer(repository)
                 .assign(extractAll(repository), registry);
 
         assertTrue(suggestions.isEmpty());
@@ -354,7 +358,7 @@ class PersonMatchAnalyzerTest {
         Index baptism = index(BookType.LIBER_BAPTISMORUM, Map.of("an", "1/1900", "surname", "Nowak", "name", "Jan"));
         StubRepository repository = StubRepository.of(baptism);
         PersonRegistry registry = new PersonRegistry();
-        PersonMatchAnalyzer analyzer = new PersonMatchAnalyzer(repository);
+        PersonMatchAnalyzer analyzer = analyzer(repository);
 
         analyzer.assign(extractAll(repository), registry);
         int peopleAfterFirstRun = registry.getPeople().size();
@@ -368,7 +372,7 @@ class PersonMatchAnalyzerTest {
         Index baptism = index(BookType.LIBER_BAPTISMORUM, Map.of("an", "1/1900", "surname", "Nowak", "name", "Jan"));
         StubRepository originalRepository = StubRepository.of(baptism);
         PersonRegistry original = new PersonRegistry();
-        new PersonMatchAnalyzer(originalRepository).assign(extractAll(originalRepository), original);
+        analyzer(originalRepository).assign(extractAll(originalRepository), original);
         var originalAppearance = EXTRACTOR.extract(baptism).getFirst().appearance();
         var originalOwner = original.findOwner(originalAppearance).orElseThrow();
         FilePersonStore store = new FilePersonStore(directory.resolve("people.xml"));
@@ -380,7 +384,7 @@ class PersonMatchAnalyzerTest {
         Index anotherBaptism = index(BookType.LIBER_BAPTISMORUM,
                 Map.of("an", "2/1902", "surname", "Nowak", "name", "Jan"));
         StubRepository updated = StubRepository.of(baptism, death, anotherBaptism);
-        List<MatchSuggestion> suggestions = new PersonMatchAnalyzer(updated).assign(extractAll(updated), reloaded);
+        List<MatchSuggestion> suggestions = analyzer(updated).assign(extractAll(updated), reloaded);
 
         var deathOwner = reloaded.findOwner(EXTRACTOR.extract(death).getFirst().appearance()).orElseThrow();
         var baptismOwner = reloaded.findOwner(EXTRACTOR.extract(anotherBaptism).getFirst().appearance()).orElseThrow();

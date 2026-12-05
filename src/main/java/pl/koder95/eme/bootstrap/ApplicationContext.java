@@ -6,8 +6,14 @@ import pl.koder95.eme.Main;
 import pl.koder95.eme.application.AppCloseService;
 import pl.koder95.eme.application.IndexManagementService;
 import pl.koder95.eme.application.IndexReloadService;
+import pl.koder95.eme.application.AutoAssignmentPolicy;
+import pl.koder95.eme.application.LifeEventReader;
+import pl.koder95.eme.application.NameCollisionDetector;
 import pl.koder95.eme.application.PersonIdentityService;
+import pl.koder95.eme.application.PersonMatchAnalyzer;
+import pl.koder95.eme.application.PersonMerger;
 import pl.koder95.eme.application.PersonalDataQueryService;
+import pl.koder95.eme.domain.person.PersonAppearanceExtractor;
 import pl.koder95.eme.domain.person.PersonRegistry;
 import pl.koder95.eme.io.FilePersonStore;
 import pl.koder95.eme.core.IndexListDataSource;
@@ -55,12 +61,20 @@ public class ApplicationContext {
         this.personalDataQueryService = new PersonalDataQueryService(cabinetAnalyzer, indexRepository);
         this.indexReloadService = new IndexReloadService(indexRepository);
         this.indexManagementService = new IndexManagementService(indexRepository);
-        this.personIdentityService = new PersonIdentityService(indexRepository, new PersonRegistry(), new FilePersonStore());
+        this.personIdentityService = createPersonIdentityService(indexRepository);
         this.appConfig = new AppConfig(Main.BUNDLE, Main.POLISH, Main.DEFAULT_COLLATOR);
         this.dialogs = new FxDialogs();
         this.appCloseService = new AppCloseService(appConfig, dialogs);
         this.dataManagementViewFactory = new DataManagementViewFactory(indexManagementService, dialogs, appConfig.bundle());
         this.initialized = false;
+    }
+
+    private static PersonIdentityService createPersonIdentityService(MutableIndexRepository indexRepository) {
+        LifeEventReader lifeEventReader = new LifeEventReader(indexRepository);
+        PersonMatchAnalyzer analyzer = new PersonMatchAnalyzer(
+                lifeEventReader, new NameCollisionDetector(lifeEventReader), new AutoAssignmentPolicy());
+        return new PersonIdentityService(indexRepository, new PersonRegistry(), new FilePersonStore(),
+                new PersonAppearanceExtractor(), analyzer, new PersonMerger(lifeEventReader));
     }
 
     public ApplicationContext() {
